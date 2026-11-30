@@ -1,0 +1,28 @@
+import { invoke } from '@tauri-apps/api/core'
+
+export type LivelyWallpaperKind = 'image' | 'video'
+
+export interface LivelyWallpaperAsset {
+	filePath: string
+	assetUrl: string
+	fileName: string
+	kind: LivelyWallpaperKind
+}
+
+export function importLivelyWallpaper(sourcePath: string): Promise<LivelyWallpaperAsset> {
+	return invoke<LivelyWallpaperAsset>('plugin:wallpaper|import_lively_wallpaper', {
+		sourcePath,
+	})
+}
+
+export function resolveLivelyWallpaper(filePath: string): Promise<LivelyWallpaperAsset | null> {
+	return invoke<LivelyWallpaperAsset | null>('plugin:wallpaper|resolve_lively_wallpaper', {
+		filePath,
+	})
+}
+
+export function cleanupLivelyWallpapers(keepFilePath: string | null): Promise<void> {
+	return invoke<void>('plugin:wallpaper|cleanup_lively_wallpapers', {
+		keepFilePath,
+	})
+}

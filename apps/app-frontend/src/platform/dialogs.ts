@@ -8,3 +8,18 @@ export async function pickDirectory(title: string): Promise<string | null> {
 export function pickFile(): Promise<string | null> {
 	return open({ multiple: false, directory: false })
 }
+
+export async function pickWallpaperFile(title?: string): Promise<string | null> {
+	const file = await open({
+		multiple: false,
+		directory: false,
+		title,
+		filters: [
+			{
+				name: 'Wallpapers (Image & Video)',
+				extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'webm', 'mov'],
+			},
+		],
+	})
+	return typeof file === 'string' ? file : null
+}

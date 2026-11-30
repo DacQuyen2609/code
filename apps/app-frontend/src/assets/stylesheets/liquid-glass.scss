@@ -347,11 +347,6 @@ html[data-ui-theme='liquid-glass'] {
 		--lg-backdrop-modal: blur(11px) saturate(215%) url(#lg-refract-panel) brightness(1.07);
 	}
 
-	&[data-has-wallpaper='true'] {
-		--lg-canvas-bg: var(--lg-wallpaper-scrim);
-		--lg-content-canvas-bg: var(--lg-wallpaper-content-cushion);
-	}
-
 	--lg-fallback-chrome-bg: linear-gradient(180deg, #1b2029 0%, #151921 100%);
 	--lg-fallback-sidebar-bg: linear-gradient(180deg, #182026 0%, #141a1e 100%);
 	--lg-fallback-content-bg: #11151d;
@@ -985,6 +980,14 @@ html[data-ui-theme='liquid-glass'] {
 		--color-contrast: #f4f1e4;
 		--color-base: #d8d9c9;
 		--color-secondary: #b6b9ae;
+	}
+
+	&[data-has-wallpaper='true'],
+	&.light-mode[data-has-wallpaper='true'],
+	&.oled-mode[data-has-wallpaper='true'],
+	&.retro-mode[data-has-wallpaper='true'] {
+		--lg-canvas-bg: var(--lg-wallpaper-scrim);
+		--lg-content-canvas-bg: var(--lg-wallpaper-content-cushion);
 	}
 
 	.app-grid-layout {

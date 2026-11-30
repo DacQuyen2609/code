@@ -74,6 +74,7 @@ import { useSharedInstanceLockSync } from '@/app/runtime/use-shared-instance-loc
 import LiquidGlassFilters from '@/app/shell/liquid-glass-filters/index.vue'
 import LiquidGlassNavLens from '@/app/shell/liquid-glass-motion/nav-lens.vue'
 import { useLiquidGlassPointerSheen } from '@/app/shell/liquid-glass-motion/use-pointer-sheen'
+import LivelyWallpaper from '@/app/shell/lively-wallpaper/index.vue'
 import AppSidebar from '@/app/shell/sidebar/index.vue'
 import AppTitleBar from '@/app/shell/title-bar/index.vue'
 import { trackExternalFileDownload } from '@/components/ui/download-manager/external-file-downloads'
@@ -98,6 +99,7 @@ import { useAppEvent } from '@/composables/use-app-event'
 import { useAppSettings } from '@/composables/use-app-settings.ts'
 import { useError } from '@/composables/use-error.js'
 import { useInstanceMetadataRefresh } from '@/composables/use-instance-metadata-refresh'
+import { useLivelyWallpaper } from '@/composables/use-lively-wallpaper.ts'
 import { useQuickInstanceLimit } from '@/composables/use-quick-instance-limit.ts'
 import { isDarkTheme, useTheme } from '@/composables/use-theme.ts'
 import { config } from '@/config'
@@ -1402,6 +1404,8 @@ watch(
 	{ immediate: true },
 )
 
+const livelyWallpaper = useLivelyWallpaper()
+
 onMounted(() => {
 	debugStartup('Calling show_window')
 	void invoke('show_window')
@@ -1414,6 +1418,8 @@ onMounted(() => {
 				.show()
 				.catch((showErr) => console.error('Failed to show window via fallback', showErr))
 		})
+
+	void livelyWallpaper.hydrateWallpaper()
 
 	error.setErrorModal(errorModal.value)
 	error.setMinecraftAuthErrorModal(minecraftAuthErrorModal.value)
@@ -1991,6 +1997,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 	<LiquidGlassFilters
 		v-if="appTheme.uiThemeActive === 'liquid-glass' && appTheme.advancedRendering"
 	/>
+	<LivelyWallpaper />
 	<SplashScreen v-if="!stateFailed" ref="splashScreen" data-tauri-drag-region />
 	<div id="teleports"></div>
 	<AccountSwitchOverlay :show="isSwitchingAccount" />

@@ -10,14 +10,21 @@ import { platform } from '@tauri-apps/plugin-os'
 import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 
 import { useAppSettings } from '@/composables/use-app-settings.ts'
+import {
+	type LivelyWallpaperConfig,
+	type LivelyWallpaperKind,
+	useLivelyWallpaper,
+} from '@/composables/use-lively-wallpaper.ts'
 import { type ColorTheme, isDarkTheme, type UiTheme, useTheme } from '@/composables/use-theme.ts'
 import { injectAppSettingsModal } from '@/features/settings/app-settings-modal/context'
 import { type AppSettings, get, set } from '@/helpers/settings.ts'
 
+import LivelyWallpaperSettings from './lively-wallpaper-settings.vue'
 import UiThemeSelector from './ui-theme-selector.vue'
 
 const theme = useTheme()
 const appSettings = useAppSettings()
+const livelyWallpaper = useLivelyWallpaper()
 const auth = injectAuth()
 const { updatePreferences } = injectUserPreferences()
 const settingsModal = injectAppSettingsModal()
@@ -29,6 +36,13 @@ type AppearanceSettingsState = {
 	syncAcrossDevices: boolean
 	advancedRendering: boolean
 	nativeDecorations: boolean
+	wallpaperFilePath: string | null
+	wallpaperFileName: string | null
+	wallpaperKind: LivelyWallpaperKind | null
+	wallpaperBrightness: number
+	wallpaperBlur: number
+	wallpaperVolume: number
+	wallpaperMuted: boolean
 }
 
 function getAppearanceSettingsState(): AppearanceSettingsState {
@@ -38,7 +52,38 @@ function getAppearanceSettingsState(): AppearanceSettingsState {
 		syncAcrossDevices: theme.syncAcrossDevices,
 		advancedRendering: theme.advancedRendering,
 		nativeDecorations: appSettings.nativeDecorations,
+		wallpaperFilePath: livelyWallpaper.preferred.filePath,
+		wallpaperFileName: livelyWallpaper.preferred.fileName,
+		wallpaperKind: livelyWallpaper.preferred.kind,
+		wallpaperBrightness: livelyWallpaper.preferred.brightness,
+		wallpaperBlur: livelyWallpaper.preferred.blur,
+		wallpaperVolume: livelyWallpaper.preferred.volume,
+		wallpaperMuted: livelyWallpaper.preferred.muted,
 	}
+}
+
+function toWallpaperConfig(state: AppearanceSettingsState): LivelyWallpaperConfig {
+	return {
+		filePath: state.wallpaperFilePath,
+		fileName: state.wallpaperFileName,
+		kind: state.wallpaperKind,
+		brightness: state.wallpaperBrightness,
+		blur: state.wallpaperBlur,
+		volume: state.wallpaperVolume,
+		muted: state.wallpaperMuted,
+	}
+}
+
+function wallpaperConfigsEqual(a: LivelyWallpaperConfig, b: LivelyWallpaperConfig): boolean {
+	return (
+		a.filePath === b.filePath &&
+		a.fileName === b.fileName &&
+		a.kind === b.kind &&
+		a.brightness === b.brightness &&
+		a.blur === b.blur &&
+		a.volume === b.volume &&
+		a.muted === b.muted
+	)
 }
 
 const { saved, current, changes, saving, hasChanges, reset, save } = useSavable(
@@ -81,6 +126,22 @@ const { saved, current, changes, saving, hasChanges, reset, save } = useSavable(
 		}
 
 		theme.uiThemePreferred = value.uiTheme
+
+		const wallpaperChanged =
+			appearanceChanges.wallpaperFilePath !== undefined ||
+			appearanceChanges.wallpaperFileName !== undefined ||
+			appearanceChanges.wallpaperKind !== undefined ||
+			appearanceChanges.wallpaperBrightness !== undefined ||
+			appearanceChanges.wallpaperBlur !== undefined ||
+			appearanceChanges.wallpaperVolume !== undefined ||
+			appearanceChanges.wallpaperMuted !== undefined
+
+		if (wallpaperChanged) {
+			const nextWallpaper = toWallpaperConfig(value)
+			livelyWallpaper.setPreferred(nextWallpaper)
+			livelyWallpaper.setPreview(null)
+			await livelyWallpaper.cleanupUnusedWallpapers(nextWallpaper.filePath)
+		}
 	},
 )
 
@@ -130,6 +191,27 @@ watch(
 	{ immediate: true },
 )
 
+const currentWallpaperConfig = computed(() => toWallpaperConfig(current.value))
+const savedWallpaperConfig = computed(() => toWallpaperConfig(saved.value))
+
+function updateWallpaperConfig(next: LivelyWallpaperConfig): void {
+	current.value.wallpaperFilePath = next.filePath
+	current.value.wallpaperFileName = next.fileName
+	current.value.wallpaperKind = next.kind
+	current.value.wallpaperBrightness = next.brightness
+	current.value.wallpaperBlur = next.blur
+	current.value.wallpaperVolume = next.volume
+	current.value.wallpaperMuted = next.muted
+}
+
+watch(
+	[currentWallpaperConfig, savedWallpaperConfig],
+	([cur, orig]) => {
+		livelyWallpaper.setPreview(wallpaperConfigsEqual(cur, orig) ? null : cur)
+	},
+	{ immediate: true },
+)
+
 async function saveAppearanceSettings(): Promise<void> {
 	try {
 		await save()
@@ -138,13 +220,19 @@ async function saveAppearanceSettings(): Promise<void> {
 	}
 }
 
+async function resetAppearanceSettings(): Promise<void> {
+	reset()
+	livelyWallpaper.setPreview(null)
+	await livelyWallpaper.cleanupUnusedWallpapers(livelyWallpaper.preferred.filePath)
+}
+
 onMounted(() => {
 	settingsModal.registerUnsavedChangesController({
 		hasChanges: () => hasChanges.value,
 		getOriginal: () => saved.value,
 		getModified: () => changes.value,
 		isSaving: () => saving.value,
-		reset,
+		reset: resetAppearanceSettings,
 		save: saveAppearanceSettings,
 	})
 })
@@ -152,6 +240,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
 	theme.preview = null
 	theme.uiThemePreview = null
+	livelyWallpaper.setPreview(null)
+	void livelyWallpaper.cleanupUnusedWallpapers(livelyWallpaper.preferred.filePath)
 	settingsModal.registerUnsavedChangesController(null)
 })
 
@@ -192,6 +282,10 @@ provideAppearanceSettings({
 				:options="theme.uiThemeOptions"
 				:active-color-mode="theme.active"
 				@update:model-value="setUiTheme"
+			/>
+			<LivelyWallpaperSettings
+				:model-value="currentWallpaperConfig"
+				@update:model-value="updateWallpaperConfig"
 			/>
 		</template>
 	</AppearanceSettingsLayout>
