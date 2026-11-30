@@ -1,7 +1,8 @@
 import vue from '@vitejs/plugin-vue'
 import { existsSync, readFileSync } from 'fs'
+import type { IncomingHttpHeaders } from 'http'
 import { resolve } from 'path'
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import svgLoader from 'vite-svg-loader'
 
 import tauriConf from '../app/tauri.conf.json'
@@ -23,6 +24,63 @@ if (existsSync(envFilePath)) {
 		if (!(key in process.env)) {
 			process.env[key] = value
 		}
+	}
+}
+
+const devCspHeader = Object.entries(tauriConf.app.security.csp)
+	.map(([directive, sources]) => {
+		if (directive === 'connect-src') {
+			const list = Array.isArray(sources) ? [...sources] : [sources]
+			list.push('ws://localhost:1420')
+			return `${directive} ${list.join(' ')}`
+		}
+
+		return Array.isArray(sources) ? `${directive} ${sources.join(' ')}` : `${directive} ${sources}`
+	})
+	.join('; ')
+
+function isHtmlDocumentRequest(url: string | undefined, headers: IncomingHttpHeaders): boolean {
+	const pathname = (url ?? '/').split('?')[0]
+	if (pathname === '/' || pathname.endsWith('.html') || headers['sec-fetch-dest'] === 'document') {
+		return true
+	}
+
+	return (
+		typeof headers.accept === 'string' &&
+		headers.accept.includes('text/html') &&
+		!/\.[a-z0-9]+$/i.test(pathname)
+	)
+}
+
+function tauriDevCspPlugin(): Plugin {
+	return {
+		name: 'tauri-dev-csp-no-stale-304',
+		configureServer(server) {
+			server.middlewares.use((req, res, next) => {
+				res.setHeader('content-security-policy', devCspHeader)
+
+				if (isHtmlDocumentRequest(req.url, req.headers)) {
+					delete req.headers['if-none-match']
+					delete req.headers['if-modified-since']
+
+					const originalSetHeader = res.setHeader.bind(res)
+					res.setHeader = ((name: string, value: number | string | readonly string[]) => {
+						const lower = name.toLowerCase()
+						if (lower === 'etag') {
+							return res
+						}
+						if (lower === 'cache-control') {
+							return originalSetHeader(name, 'no-store')
+						}
+						return originalSetHeader(name, value)
+					}) as typeof res.setHeader
+
+					res.setHeader('cache-control', 'no-store')
+				}
+
+				next()
+			})
+		},
 	}
 }
 
@@ -49,6 +107,7 @@ export default defineConfig({
 		],
 	},
 	plugins: [
+		tauriDevCspPlugin(),
 		vue(),
 		svgLoader({
 			svgoConfig: {
@@ -77,19 +136,7 @@ export default defineConfig({
 		port: 1420,
 		strictPort: true,
 		headers: {
-			'content-security-policy': Object.entries(tauriConf.app.security.csp)
-				.map(([directive, sources]) => {
-					// An additional websocket connect-src is required for Vite dev tools to work
-					if (directive === 'connect-src') {
-						sources = Array.isArray(sources) ? sources : [sources]
-						sources.push('ws://localhost:1420')
-					}
-
-					return Array.isArray(sources)
-						? `${directive} ${sources.join(' ')}`
-						: `${directive} ${sources}`
-				})
-				.join('; '),
+			'content-security-policy': devCspHeader,
 		},
 	},
 	// to make use of `TAURI_ENV_DEBUG` and other env variables

@@ -3,7 +3,7 @@
 ## Current State
 - **Git Branch:** `ui-liquid-glass`
 - **Base Commit:** `d4fa5a9df9ea46c2c7b624d95c1b702f20a30372`
-- **Phase:** Phase 6 + Bugfix Pass + HEVC Auto-Transcode / Discover Perf + Loopback HTTP Hardening, Config Persistence & Video Fallback — **Complete** (verified tests, builds, and checks).
+- **Phase:** Phase 6 + Bugfix Pass + HEVC Auto-Transcode / Discover Perf + Loopback HTTP Hardening, Persistence & Dev CSP Cache Fix — **Complete** (verified tests, builds, and checks).
 - **Plan / Spec Artifact:** [`.gemini/LIQUID_GLASS_PLAN.md`](.gemini/LIQUID_GLASS_PLAN.md)
 
 ## Completed Tasks
@@ -83,6 +83,16 @@
   - Updated `detect_needs_transcode_async` in `apps/app/src/api/wallpaper.rs` to inspect both `codec_name` and `pix_fmt` (`yuv420p` / `yuvj420p` / `nv12` for H.264) and added explicit `ffprobe`, `ffmpeg`, import, and transcode timing/error `tracing` logs.
   - Added `probeMediaUrl` (`HEAD` with `Range: bytes=0-0` fallback) and `hasAttemptedTranscode` in `use-lively-wallpaper.ts`; updated `handleVideoError` (`lively-wallpaper.vue`) and `handlePreviewVideoError` (`lively-wallpaper-settings.vue`) to verify loopback HTTP reachability (`200`/`206`) on `code === 3 || code === 4` and trigger the one-time FFmpeg H.264/AAC transcode fallback when reachable.
 
+## Completed Vite Dev 304 CSP Cache Fix & Violation Logger Pass (After `d3e5fb7d3`)
+- **Exact Root Cause Confirmed:**
+  - Full audit across `apps/app` and `apps/app-frontend` confirmed the only CSP configs are `apps/app/tauri.conf.json` (`app.security.csp`, with no `devCsp` and no `upgrade-insecure-requests`) and `apps/app-frontend/vite.config.ts` (`server.headers['content-security-policy']`). Release builds (`crates/tauri/src/protocol/tauri.rs` + `crates/tauri-utils/src/config.rs`) serve the updated CSP on every HTML response.
+  - Forensic inspection of `%LOCALAPPDATA%\ModrinthApp\EBWebView\Default\Cache\Cache_Data\data_2` and Vite 8 `send()` (`apps/app-frontend/node_modules/vite/dist/node/chunks/node.js`) proved that Vite dev mode served `index.html` with `Cache-Control: no-cache` and a content-only `Etag` (`W/"26a-fdusHgOGYCbW4NU+Jk01Y1zqzsg"`). On subsequent `pnpm app:dev` launches, WebView2 revalidated `http://localhost:1420/` with `If-None-Match`, Vite returned a headerless `304 Not Modified` (before `server.headers`), and WebView2 continued enforcing the stale pre-Phase-6 cached CSP (`media-src 'self' https://*.githubusercontent.com` without `http://127.0.0.1:*` / `http://localhost:*` in `connect-src`, `img-src`, or `media-src`), rejecting loopback URLs before any TCP packet reached Rust.
+  - Headless Edge `158.0.4370.45` verification with a fresh non-cached `tauri.conf.json` CSP header confirmed `FETCH:200:video/mp4`, `META:922x576 dur=60.01` on `furina-bg.mp4`, and zero `securitypolicyviolation` events.
+- **Fixes Applied:**
+  - Updated `apps/app-frontend/vite.config.ts`: added `tauriDevCspPlugin()` (`configureServer`) + `isHtmlDocumentRequest()` + immutable `devCspHeader` clone so every Vite dev response (including `304` JS/CSS responses) carries `content-security-policy`, while HTML document requests strip conditional `If-None-Match` / `If-Modified-Since`, suppress `ETag`, and enforce `Cache-Control: no-store`.
+  - Updated `apps/app-frontend/src/main.js`: registered a global `window.addEventListener('securitypolicyviolation', ...)` console error logger reporting `violatedDirective`, `effectiveDirective`, `blockedURI`, and `originalPolicy`.
+  - Updated `apps/app/src/api/wallpaper.rs`: added unit test `api::wallpaper::tests::tauri_conf_csp_allows_loopback_wallpaper_urls` verifying no `devCsp`, no `upgrade-insecure-requests`, and presence of both `http://127.0.0.1:*` and `http://localhost:*` across `connect-src`, `img-src`, and `media-src`.
+
 ## Remaining Tasks
 - None (ready for user interactive verification in `pnpm app:dev`).
 
@@ -99,6 +109,8 @@
 - `apps/app-frontend/index.html`
 - `apps/app-frontend/public/theme-boot.js`
 - `apps/app-frontend/src/App.vue`
+- `apps/app-frontend/src/main.js`
+- `apps/app-frontend/vite.config.ts`
 - `apps/app-frontend/src/app/shell/liquid-glass-filters/displacement.ts`
 - `apps/app-frontend/src/app/shell/liquid-glass-filters/index.vue`
 - `apps/app-frontend/src/app/shell/liquid-glass-motion/nav-lens.vue`
@@ -130,11 +142,15 @@
 - `.gemini/LIQUID_GLASS_HANDOFF.md`
 
 ## Verification Results (Post-Final-Edit)
-- `cargo test -p theseus_gui --features export-app-events` → **PASS** (`0` exit code; `4 passed; 0 failed; 0 ignored; finished in 0.01s`, including `loopback_server_serves_jpeg_and_mp4_range`, `cleanup_preserves_kept_and_persisted_files_and_aborts_on_missing_keep`, and `persisted_config_json_roundtrip`).
-- `npx --yes pnpm@12.11.2 prepr:frontend:app` → **PASS** (`0` exit code, `11 successful, 11 total`, `Time: 26.729s`, `0` ESLint errors).
-- `cargo check -p theseus_gui --features export-app-events` → **PASS** (`0` exit code, finished `dev` profile in `1m 13s`, `0` errors/warnings).
-- `npx --yes pnpm@12.11.2 exec turbo run build --filter=@modrinth/app-frontend` → **PASS** (`0` exit code, `3 successful, 3 total`, `0` cached, `Time: 21.221s`; `vite v8.0.3` built in `9.65s`).
-- Scope & preservation guard (`git diff --name-only d4fa5a9df`) → `0` changes in `apps/frontend`, `packages/ui`, `browse-page.vue`, `tags-cache.ts`, `App.vue`, `nav-lens.vue`, or `liquid-glass.scss`; `show_window` / `ensure_window_visible_windows` in `apps/app/src/main.rs` + `App.vue` and `<KeepAlive include="BrowsePage">` remain intact.
+- Direct Vite 8 `createServer` check → **PASS**:
+  - `GET /` with stale `If-None-Match: W/"26a-fdusHgOGYCbW4NU+Jk01Y1zqzsg"` → `200 OK`, `cache-control: no-store`, `etag: null`, live `content-security-policy` permitting `http://127.0.0.1:*` and `http://localhost:*` across `connect-src`, `img-src`, and `media-src`.
+  - `GET /settings` with stale `If-None-Match` + `Accept: text/html` → `200 OK`, `cache-control: no-store`, `etag: null`, live `content-security-policy`.
+  - `GET /src/main.js` revalidation (`If-None-Match`) → `304 Not Modified` while still carrying `content-security-policy` with `http://127.0.0.1:*`.
+- `cargo test -p theseus_gui --features export-app-events` → **PASS** (`0` exit code; `5 passed; 0 failed; 0 ignored; finished in 0.02s`, including `tauri_conf_csp_allows_loopback_wallpaper_urls`, `loopback_server_serves_jpeg_and_mp4_range`, `cleanup_preserves_kept_and_persisted_files_and_aborts_on_missing_keep`, and `persisted_config_json_roundtrip`).
+- `cargo check -p theseus_gui --features export-app-events` → **PASS** (`0` exit code, finished `dev` profile in `16.21s`, `0` errors/warnings).
+- `npx --yes pnpm@12.11.2 prepr:frontend:app` → **PASS** (`0` exit code, `11 successful, 11 total`, `Time: 30.369s`, `0` ESLint errors).
+- `npx --yes pnpm@12.11.2 exec turbo run build --filter=@modrinth/app-frontend` → **PASS** (`0` exit code, `3 successful, 3 total`, `Time: 11.312s`; `vite v8.0.3` built in `9.58s`).
+- Scope & preservation guard (`git diff --name-only d3e5fb7d3`) → `0` changes in `apps/frontend`, `packages/ui`, `browse-page.vue`, `tags-cache.ts`, `App.vue`, `nav-lens.vue`, or `liquid-glass.scss`; `show_window` / `ensure_window_visible_windows` in `apps/app/src/main.rs` + `App.vue` and `<KeepAlive include="BrowsePage">` remain intact.
 
 ## Next Step (Interactive Verification)
 1. Run `pnpm app:dev` (with `.env` in `packages/app-lib/` and `JAVA_HOME` set) on Windows to verify interactively:

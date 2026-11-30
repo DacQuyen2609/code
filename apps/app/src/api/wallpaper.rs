@@ -2428,4 +2428,61 @@ mod tests {
             .expect("read cleared config");
         assert_eq!(cleared, None);
     }
+
+    #[test]
+    fn tauri_conf_csp_allows_loopback_wallpaper_urls() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../../tauri.conf.json"))
+                .expect("parse apps/app/tauri.conf.json");
+        let security = &conf["app"]["security"];
+        assert!(
+            security.get("devCsp").is_none(),
+            "tauri.conf.json must not define a restrictive devCsp override"
+        );
+
+        let csp_map = security["csp"]
+            .as_object()
+            .expect("app.security.csp must be a directive map");
+
+        let flatten = |key: &str| -> String {
+            match &csp_map[key] {
+                serde_json::Value::String(s) => s.clone(),
+                serde_json::Value::Array(arr) => arr
+                    .iter()
+                    .filter_map(|v| v.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                other => panic!("unexpected CSP value for {key}: {other}"),
+            }
+        };
+
+        for directive in ["connect-src", "img-src", "media-src"] {
+            let value = flatten(directive);
+            assert!(
+                value.contains("http://127.0.0.1:*"),
+                "{directive} must include http://127.0.0.1:* (got: {value})"
+            );
+            assert!(
+                value.contains("http://localhost:*"),
+                "{directive} must include http://localhost:* (got: {value})"
+            );
+        }
+
+        for (directive, value) in csp_map {
+            let text = match value {
+                serde_json::Value::String(s) => s.clone(),
+                serde_json::Value::Array(arr) => arr
+                    .iter()
+                    .filter_map(|v| v.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                _ => String::new(),
+            };
+            assert!(
+                !text.contains("upgrade-insecure-requests")
+                    && directive != "upgrade-insecure-requests",
+                "CSP must not include upgrade-insecure-requests"
+            );
+        }
+    }
 }

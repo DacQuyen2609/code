@@ -14,6 +14,16 @@ import i18nDebugPlugin from '@/plugins/i18n-debug'
 import router from '@/routes'
 
 debugStartup('Frontend entry module evaluated')
+if (typeof window !== 'undefined') {
+	window.addEventListener('securitypolicyviolation', (event) => {
+		console.error('[csp] securitypolicyviolation:', {
+			violatedDirective: event.violatedDirective,
+			effectiveDirective: event.effectiveDirective,
+			blockedURI: event.blockedURI,
+			originalPolicy: event.originalPolicy,
+		})
+	})
+}
 const app = createApp(App)
 setupErrorReporting(app, router)
 
