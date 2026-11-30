@@ -13,6 +13,7 @@ let unlistenFocus: (() => void) | null = null
 let removeGestureListeners: (() => void) | null = null
 let isDisposed = false
 let playbackSyncGeneration = 0
+let loadedVideoUrl: string | null = null
 
 watchEffect(() => {
 	if (typeof document !== 'undefined') {
@@ -23,14 +24,18 @@ watchEffect(() => {
 const effectiveMuted = computed(() => wallpaper.active.muted || wallpaper.active.volume <= 0)
 
 const mediaStyle = computed(() => {
-	const brightness = Math.max(0.1, Math.min(1.5, wallpaper.active.brightness / 100))
+	const brightnessPct = Math.max(10, Math.min(150, wallpaper.active.brightness))
 	const blur = Math.max(0, Math.min(30, wallpaper.active.blur))
-	const scale = blur > 0 ? (1 + blur * 0.0045).toFixed(4) : '1'
+	const style: Record<string, string> = {}
 
-	return {
-		filter: `brightness(${brightness}) blur(${blur}px)`,
-		transform: `scale(${scale})`,
+	if (brightnessPct !== 100 || blur > 0) {
+		style.filter = `brightness(${brightnessPct / 100}) blur(${blur}px)`
 	}
+	if (blur > 0) {
+		style.transform = `scale(${(1 + blur * 0.0045).toFixed(4)})`
+	}
+
+	return style
 })
 
 function clearGestureUnlock(): void {
@@ -72,16 +77,46 @@ function registerGestureAudioUnlock(video: HTMLVideoElement): void {
 	}
 }
 
+function handleVideoLoaded(): void {
+	wallpaper.setMediaError(null)
+	void syncVideoPlayback()
+}
+
+function handleVideoError(event: Event): void {
+	const target = event.target as HTMLVideoElement | null
+	const code = target?.error?.code
+	console.error('Failed to play background lively video:', {
+		code,
+		message: target?.error?.message,
+		src: wallpaper.activeAssetUrl,
+	})
+	if (code === 3 || code === 4) {
+		wallpaper.setMediaError('codec')
+	} else if (code === 2) {
+		wallpaper.setMediaError('network')
+	} else {
+		wallpaper.setMediaError('unknown')
+	}
+}
+
 async function syncVideoPlayback(): Promise<void> {
 	const generation = ++playbackSyncGeneration
 	const video = videoEl.value
-	if (!video || wallpaper.active.kind !== 'video' || isDisposed) {
+	const assetUrl = wallpaper.activeAssetUrl
+	if (!video || wallpaper.active.kind !== 'video' || !assetUrl || isDisposed) {
+		loadedVideoUrl = null
 		clearGestureUnlock()
 		return
 	}
 
 	video.volume = Math.max(0, Math.min(1, wallpaper.active.volume / 100))
 	video.muted = effectiveMuted.value
+
+	if (loadedVideoUrl !== assetUrl) {
+		loadedVideoUrl = assetUrl
+		wallpaper.setMediaError(null)
+		video.load()
+	}
 
 	if (isWindowPaused.value) {
 		if (!video.paused) {
@@ -218,13 +253,16 @@ onBeforeUnmount(() => {
 			ref="videoEl"
 			:key="wallpaper.activeAssetUrl"
 			:src="wallpaper.activeAssetUrl"
+			:muted="effectiveMuted"
 			autoplay
 			loop
 			playsinline
 			preload="auto"
 			class="lively-wallpaper-media"
 			:style="mediaStyle"
-			@loadeddata="syncVideoPlayback"
+			@loadeddata="handleVideoLoaded"
+			@canplay="handleVideoLoaded"
+			@error="handleVideoError"
 		/>
 	</div>
 </template>
@@ -236,7 +274,6 @@ onBeforeUnmount(() => {
 	z-index: 0;
 	pointer-events: none;
 	overflow: hidden;
-	contain: strict;
 }
 
 .lively-wallpaper-media {
@@ -246,7 +283,7 @@ onBeforeUnmount(() => {
 	object-fit: cover;
 	object-position: center;
 	transform-origin: center;
-	will-change: transform, filter;
+	background: transparent;
 }
 </style>
 

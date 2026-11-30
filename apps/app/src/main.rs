@@ -396,6 +396,10 @@ fn main() {
         .plugin(api::ads::init())
         .plugin(api::friends::init())
         .plugin(api::wallpaper::init())
+        .register_asynchronous_uri_scheme_protocol(
+            "wallpaper",
+            api::wallpaper::handle_wallpaper_protocol,
+        )
         .plugin(api::worlds::init())
         .manage(PendingUpdateData::default())
         .manage(RestartAfterPendingUpdate::default())

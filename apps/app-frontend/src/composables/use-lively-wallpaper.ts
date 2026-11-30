@@ -117,10 +117,12 @@ const state = reactive<{
 	preferred: LivelyWallpaperConfig
 	preview: LivelyWallpaperConfig | null
 	assetUrls: Record<string, string>
+	mediaError: 'codec' | 'network' | 'unknown' | null
 }>({
 	preferred: initialPreferred,
 	preview: null,
 	assetUrls: initialAssetUrls,
+	mediaError: null,
 })
 
 const active = computed<LivelyWallpaperConfig>(() => state.preview ?? state.preferred)
@@ -166,18 +168,31 @@ async function hydrateWallpaper(): Promise<void> {
 
 async function importWallpaper(sourcePath: string): Promise<LivelyWallpaperAsset> {
 	const imported = await importLivelyWallpaper(sourcePath)
+	state.mediaError = null
 	state.assetUrls[imported.filePath] = imported.assetUrl
 	return imported
 }
 
 function setPreferred(next: LivelyWallpaperConfig): void {
 	const normalized = normalizeLivelyWallpaperConfig(next)
+	if (normalized.filePath !== state.preferred.filePath || !normalized.filePath) {
+		state.mediaError = null
+	}
 	state.preferred = normalized
 	persistWallpaperConfig(normalized)
 }
 
 function setPreview(next: LivelyWallpaperConfig | null): void {
+	const prevPath = (state.preview ?? state.preferred).filePath
 	state.preview = next ? normalizeLivelyWallpaperConfig(next) : null
+	const nextPath = (state.preview ?? state.preferred).filePath
+	if (nextPath !== prevPath || !nextPath) {
+		state.mediaError = null
+	}
+}
+
+function setMediaError(code: 'codec' | 'network' | 'unknown' | null): void {
+	state.mediaError = code
 }
 
 function getAssetUrl(filePath: string | null | undefined): string | null {
@@ -199,10 +214,12 @@ const store = reactive({
 	active,
 	activeAssetUrl,
 	hasWallpaper,
+	mediaError: computed(() => state.mediaError),
 	hydrateWallpaper,
 	importWallpaper,
 	setPreferred,
 	setPreview,
+	setMediaError,
 	getAssetUrl,
 	cleanupUnusedWallpapers,
 })

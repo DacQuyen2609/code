@@ -3,7 +3,7 @@
 ## Current State
 - **Git Branch:** `ui-liquid-glass`
 - **Base Commit:** `1d0aac58b5f22a00d921e9b68db574ea82ede8cb`
-- **Phase:** Phase 6 (Optical Liquid Glass Overhaul + Lively Wallpaper + Block ADS) — **Complete** (Steps 6.1 → 6.5 verified and reviewed).
+- **Phase:** Phase 6 + Bugfix Pass (Optical Liquid Glass Overhaul + Lively Wallpaper + Block ADS + WebView2 Bugfixes) — **Complete** (verified and reviewed).
 - **Plan / Spec Artifact:** [`.gemini/LIQUID_GLASS_PLAN.md`](.gemini/LIQUID_GLASS_PLAN.md)
 
 ## Completed Tasks
@@ -34,8 +34,18 @@
     - Serialized Rust `set_ads_blocked` / `init_ads_window` / `hide_ads_window` with `AdsControlMutex` (`apps/app/src/api/ads.rs`), frontend `setBlocked`/`hydrateAdBlocker` epochs (`use-ad-blocker.ts`), and `App.vue` ad window watcher queue; replaced async `std::fs::canonicalize` and `tokio::fs::canonicalize` verbatim `\\?\` paths in `apps/app/src/api/wallpaper.rs` with async `theseus::prelude::canonicalize` (`dunce::canonicalize`).
     - Re-extracted localization messages (`intl:extract`) to remove the unused `choosingMedia` key cleanly.
 
-## Remaining Tasks (Phase 6)
-- None (ready for user interactive preview in `pnpm app:dev`).
+## Completed Bugfix Pass (Real-App Testing Fixes After `6b364c8c5`)
+- **Bug 1 (P0 — Video Wallpapers Solid Black):**
+  - Added asynchronous custom `wallpaper://` URI scheme protocol (`handle_wallpaper_protocol` in `apps/app/src/api/wallpaper.rs`, registered via `register_asynchronous_uri_scheme_protocol("wallpaper", ...)` in `apps/app/src/main.rs`) streaming managed `$APPDATA/wallpapers/` files with explicit video/image MIME types, full HTTP `Range` / `206 Partial Content` chunking, `HEAD`/`OPTIONS`, and CORS headers (`Accept-Ranges`, `Content-Range`, `Content-Length`).
+  - Updated `apps/app/tauri.conf.json` (`assetProtocol.scope` with `**` globs plus `wallpaper:`/`http://wallpaper.localhost`/`https://wallpaper.localhost` on `default-src`, `img-src`, and `media-src`), updated `convertWallpaperFileSrc` (`apps/app-frontend/src/platform/wallpaper.ts`), added `mediaError` state (`use-lively-wallpaper.ts`), removed `contain: strict` / `will-change` and forced `video.load()` + `@error` diagnostics in `apps/app-frontend/src/app/shell/lively-wallpaper.vue`, and added live muted `<video>` thumbnail preview + codec/load `@error` alerts in `lively-wallpaper-settings.vue` (`apps/app-frontend/src/locales/en-US/index.json`).
+- **Bug 2 (P1 — Left Nav Rail Transition Dark/Black Flash):**
+  - Updated `apps/app-frontend/src/assets/stylesheets/liquid-glass.scss`: removed `url(#lg-refract-pill)` from sliding `--lg-backdrop-lens`, removed `isolation: isolate` from `.app-grid-navbar`, removed nested `backdrop-filter` and `will-change: transform` from `.lg-nav-lens` (adding a clean inner glass sheen via `::after`), suppressed all `.nav-button::before` transition fills while `[data-lg-nav-lens='active']` is enabled (preserving `@mixin lg-opaque-fallback-surfaces` fallback indicators), and softened the black active/subpage icon drop-shadow.
+- **Bug 3 (P1 — `Hosting` & `Screenshots` Pushed Down Near Bottom Edge):**
+  - Locked `.app-contents` (`grid-template-rows: minmax(0, 1fr)`) and `.app-viewport` (`min-height: 0`) in `apps/app-frontend/src/App.vue` + added `min-h-0` on `.app-sidebar` (`apps/app-frontend/src/app/shell/sidebar/index.vue`) so sidebar content cannot stretch `.app-viewport` past window bounds.
+  - Updated `apps/app-frontend/src/pages/Screenshots.vue`, `apps/app-frontend/src/components/ui/screenshots-page/index.vue`, and `apps/app-frontend/src/platform/adapters/hosting/servers-page.vue` to use responsive `min-height: 100%; height: auto;` centering across compact and maximized window sizes without modifying `packages/ui` or `apps/frontend`.
+
+## Remaining Tasks
+- None (ready for user interactive verification in `pnpm app:dev`).
 
 ## Modified / Created Files
 - `apps/app/build.rs`
@@ -58,6 +68,7 @@
 - `apps/app-frontend/src/app/shell/sidebar/promotion.vue`
 - `apps/app-frontend/src/assets/stylesheets/global.scss`
 - `apps/app-frontend/src/assets/stylesheets/liquid-glass.scss`
+- `apps/app-frontend/src/components/ui/screenshots-page/index.vue`
 - `apps/app-frontend/src/composables/use-ad-blocker.ts`
 - `apps/app-frontend/src/composables/use-lively-wallpaper.ts`
 - `apps/app-frontend/src/composables/use-theme.ts`
@@ -66,7 +77,9 @@
 - `apps/app-frontend/src/features/settings/display/ui-theme-selector.vue`
 - `apps/app-frontend/src/helpers/ads.js`
 - `apps/app-frontend/src/locales/en-US/index.json`
+- `apps/app-frontend/src/pages/Screenshots.vue`
 - `apps/app-frontend/src/pages/Skins.vue`
+- `apps/app-frontend/src/platform/adapters/hosting/servers-page.vue`
 - `apps/app-frontend/src/platform/dialogs.ts`
 - `apps/app-frontend/src/platform/wallpaper.ts`
 - `packages/ui/src/layouts/shared/appearance-settings/layout.vue`
@@ -74,14 +87,17 @@
 - `.gemini/LIQUID_GLASS_HANDOFF.md`
 
 ## Verification Results (Post-Final-Edit)
-- `cargo check -p theseus_gui --features export-app-events` → **PASS** (`CARGO_EXIT=0`, `Compiling theseus_gui v1.0.0-local`, finished `dev` profile in `16.80s`, `0` errors/warnings).
-- `npx --yes pnpm@12.11.2 prepr:frontend:app` → **PASS** (`PREPR_EXIT=0`, `11 successful, 11 total`, `7 cached`, `Time: 28.715s`; `@modrinth/app-frontend:fix`: `0` ESLint errors, `12` pre-existing warnings in untouched files).
-- `npx --yes pnpm@12.11.2 exec turbo run build --filter=@modrinth/app-frontend` → **PASS** (`BUILD_EXIT=0`, `3 successful, 3 total`, `0 cached`, `Time: 23.809s`; `@modrinth/app-frontend:build`: `vue-tsc --noEmit && vite build` built in `10.51s`).
-- `npx --yes pnpm@12.11.2 --filter @modrinth/app-frontend exec sass --no-source-map src/assets/stylesheets/liquid-glass.scss "$env:TEMP\lg-final.css"` + CSS AST scan → **PASS** (`SASS_EXIT=0`, `UNSCOPED=0`, `GLUED=0`, `LG_DEFS=82`, `UNUSED_DEFS=[]`).
+- `cargo check -p theseus_gui --features export-app-events` → **PASS** (`CARGO_EXIT=0`, finished `dev` profile in `36.39s` clean build / `1.26s` final re-check, `0` errors/warnings).
+- `npx --yes pnpm@12.11.2 --filter @modrinth/app-frontend intl:extract` → **PASS** (`INTL_EXIT=0`).
+- `npx --yes pnpm@12.11.2 prepr:frontend:app` → **PASS** (`PREPR_EXIT=0`, `11 successful, 11 total`, `7 cached`, `Time: 34.5s`; `@modrinth/app-frontend:fix`: `0` ESLint errors, `12` pre-existing warnings in untouched files).
+- `npx --yes pnpm@12.11.2 exec turbo run build --filter=@modrinth/app-frontend` → **PASS** (`BUILD_EXIT=0`, `3 successful, 3 total`, `0 cached`, `Time: 28.967s`; `@modrinth/app-frontend:build`: `vue-tsc --noEmit && vite build` built in `11.99s`).
+- `npx --yes pnpm@12.11.2 --filter @modrinth/app-frontend exec sass --no-source-map src/assets/stylesheets/liquid-glass.scss "$env:TEMP\lg-bugfixes.css"` + CSS AST scan → **PASS** (`SASS_EXIT=0`, `UNSCOPED=0`, `GLUED=0`, `LG_DEFS=82`, `UNUSED_DEFS=[]`).
 - `apps/app-frontend/dist/theme-boot.js` verified present (`21` lines, hydrates both `uiTheme` and `hasWallpaper`).
-- Scope guard (`git diff c08404645`) → `0` changes in `apps/frontend`, only `<slot name="after-toggles" />` added in `packages/ui/src/layouts/shared/appearance-settings/layout.vue`, and `show_window` / `ensure_window_visible_windows` intact in `apps/app/src/main.rs` and `apps/app-frontend/src/App.vue`.
+- Scope guard (`git diff 6b364c8c5`) → `0` changes in `apps/frontend` or `packages/ui`, and `show_window` / `ensure_window_visible_windows` intact in `apps/app/src/main.rs` and `apps/app-frontend/src/App.vue`.
 
 ## Next Step (Interactive Verification)
-1. Run `pnpm app:dev` (with `.env` in `packages/app-lib/` and `JAVA_HOME` set) to test the desktop app live.
-2. Check **Settings → Appearance → Theme** (`Default` vs `Liquid Glass`), sliding lens transitions across `NavTabs` and the left sidebar rail, cursor hover sheen + press compression, **Lively Wallpaper** image/video import + live Brightness/Blur/Audio sliders + minimize auto-pause, and **Block ADS** sidebar/ad-webview removal.
-3. Optionally review `apps/app/tauri.conf.json` `"visible": true` before final PR if hidden-until-mounted startup is preferred (`show_window` + `ensure_window_visible_windows` remain intact).
+1. Run `pnpm app:dev` (with `.env` in `packages/app-lib/` and `JAVA_HOME` set) to test the 3 fixes live on Windows Edge WebView2:
+   - Select `.mp4`/`.webm`/`.mov` in **Settings → Appearance → Lively Wallpaper** and verify both the thumbnail preview and app background play smoothly with working Brightness/Blur/Video audio sliders (or clear codec error if unsupported).
+   - Switch between vertical sidebar tabs (`Home`, `Discover`, `Skins`, `Screenshots`, `Hosting`) in `Liquid Glass` mode and confirm smooth sliding lens motion without any dark/black flash.
+   - Open **Hosting** and **Screenshots** (empty state) in both windowed (`1100x700`) and maximized/fullscreen modes to verify balanced vertical/horizontal centering without clipping.
+2. Optionally review `apps/app/tauri.conf.json` `"visible": true` before final PR if hidden-until-mounted startup is preferred (`show_window` + `ensure_window_visible_windows` remain intact).

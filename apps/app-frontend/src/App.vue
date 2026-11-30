@@ -2390,6 +2390,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 
 	display: grid;
 	grid-template-columns: 1fr 0px;
+	grid-template-rows: minmax(0, 1fr);
 	// transition: grid-template-columns 0.4s ease-in-out;
 
 	&.sidebar-enabled {
@@ -2416,6 +2417,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 
 .app-viewport {
 	flex-grow: 1;
+	min-height: 0;
 	height: 100%;
 	overflow: auto;
 	overflow-x: hidden;

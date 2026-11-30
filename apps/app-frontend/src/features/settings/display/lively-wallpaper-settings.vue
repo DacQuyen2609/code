@@ -8,7 +8,7 @@ import {
 	VolumeXIcon,
 } from '@modrinth/assets'
 import { Button, defineMessages, IconButton, Slider, useVIntl } from '@modrinth/ui'
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import {
 	DEFAULT_LIVELY_WALLPAPER_CONFIG,
@@ -30,6 +30,8 @@ const emit = defineEmits<{
 
 const importing = ref(false)
 const importError = ref<string | null>(null)
+const previewVideoEl = ref<HTMLVideoElement | null>(null)
+const previewVideoErrorCode = ref<number | null>(null)
 const previousUnmutedVolume = ref(50)
 let isUnmounted = false
 let pickEpoch = 0
@@ -103,12 +105,67 @@ const messages = defineMessages({
 		id: 'app.appearance-settings.lively-wallpaper.import-failed',
 		defaultMessage: 'Could not import the selected file. Please choose a valid image or video.',
 	},
+	videoCodecUnsupported: {
+		id: 'app.appearance-settings.lively-wallpaper.video-codec-unsupported',
+		defaultMessage:
+			'This video codec cannot be decoded inside the app (for example, HEVC/H.265). Try converting it to H.264, VP9, or AV1 MP4/WebM.',
+	},
+	videoLoadFailed: {
+		id: 'app.appearance-settings.lively-wallpaper.video-load-failed',
+		defaultMessage:
+			'Failed to load the video wallpaper stream. Please try selecting the file again.',
+	},
 })
 
 const hasMedia = computed(() => Boolean(props.modelValue.filePath && props.modelValue.kind))
 const isVideo = computed(() => props.modelValue.kind === 'video')
 const isMuted = computed(() => props.modelValue.muted || props.modelValue.volume <= 0)
 const previewAssetUrl = computed(() => livelyWallpaper.getAssetUrl(props.modelValue.filePath))
+
+const playbackErrorMessage = computed(() => {
+	if (importError.value) return importError.value
+	if (!hasMedia.value || !isVideo.value) return null
+
+	const previewCode = previewVideoErrorCode.value
+	const backgroundCode = livelyWallpaper.mediaError
+	if (previewCode === 3 || previewCode === 4 || backgroundCode === 'codec') {
+		return formatMessage(messages.videoCodecUnsupported)
+	}
+	if (previewCode !== null || backgroundCode !== null) {
+		return formatMessage(messages.videoLoadFailed)
+	}
+	return null
+})
+
+watch(previewAssetUrl, () => {
+	previewVideoErrorCode.value = null
+})
+
+watch(
+	[previewVideoEl, previewAssetUrl, isVideo],
+	([video, url, videoMode]) => {
+		if (!video || !url || !videoMode) return
+		video.muted = true
+		video.volume = 0
+		video.load()
+		void video.play().catch(() => undefined)
+	},
+	{ immediate: true },
+)
+
+function handlePreviewVideoReady(): void {
+	previewVideoErrorCode.value = null
+}
+
+function handlePreviewVideoError(event: Event): void {
+	const target = event.target as HTMLVideoElement | null
+	previewVideoErrorCode.value = target?.error?.code ?? 4
+	console.error('Failed to play preview lively video:', {
+		code: target?.error?.code,
+		message: target?.error?.message,
+		src: previewAssetUrl.value,
+	})
+}
 
 function updateConfig(patch: Partial<LivelyWallpaperConfig>): void {
 	emit('update:modelValue', {
@@ -219,6 +276,20 @@ function toggleMute(): void {
 							alt=""
 							class="h-full w-full object-cover"
 						/>
+						<video
+							v-else-if="hasMedia && isVideo && previewAssetUrl && previewVideoErrorCode === null"
+							ref="previewVideoEl"
+							:key="previewAssetUrl"
+							:src="previewAssetUrl"
+							autoplay
+							loop
+							muted
+							playsinline
+							preload="auto"
+							class="h-full w-full bg-transparent object-cover"
+							@loadeddata="handlePreviewVideoReady"
+							@error="handlePreviewVideoError"
+						/>
 						<VideoIcon v-else-if="isVideo" class="h-5 w-5" aria-hidden="true" />
 						<ImageIcon v-else class="h-5 w-5" aria-hidden="true" />
 					</div>
@@ -263,8 +334,8 @@ function toggleMute(): void {
 				</div>
 			</div>
 
-			<p v-if="importError" class="m-0 text-sm text-red" role="alert">
-				{{ importError }}
+			<p v-if="playbackErrorMessage" class="m-0 text-sm text-red" role="alert">
+				{{ playbackErrorMessage }}
 			</p>
 
 			<div

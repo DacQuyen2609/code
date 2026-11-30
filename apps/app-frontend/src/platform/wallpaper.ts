@@ -10,7 +10,11 @@ export interface LivelyWallpaperAsset {
 }
 
 export function convertWallpaperFileSrc(filePath: string): string {
-	return convertFileSrc(filePath)
+	const fileName = filePath.split(/[/\\]/).pop() ?? ''
+	if (!fileName) {
+		return convertFileSrc(filePath)
+	}
+	return convertFileSrc(fileName, 'wallpaper')
 }
 
 export function importLivelyWallpaper(sourcePath: string): Promise<LivelyWallpaperAsset> {

@@ -23,7 +23,7 @@ onActivated(breadcrumb.reset)
 </script>
 
 <template>
-	<div class="box-border h-full p-6">
+	<div class="box-border flex min-h-full flex-col p-6">
 		<ScreenshotsPage show-heading />
 	</div>
 </template>

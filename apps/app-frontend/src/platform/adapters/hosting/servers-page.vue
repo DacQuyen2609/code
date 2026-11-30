@@ -29,8 +29,23 @@ const resolvedProducts = computed<Labrinth.Billing.Internal.Product[]>(() => pro
 </script>
 
 <template>
-	<ServersManagePageIndex
-		:stripe-publishable-key="stripePublishableKey"
-		:products="resolvedProducts"
-	/>
+	<div class="hosting-servers-shell flex min-h-full w-full flex-col">
+		<ServersManagePageIndex
+			:stripe-publishable-key="stripePublishableKey"
+			:products="resolvedProducts"
+		/>
+	</div>
 </template>
+
+<style scoped>
+.hosting-servers-shell :deep([data-pyro-server-list-root].h-full) {
+	flex: 1 0 auto;
+	height: auto;
+	min-height: 100%;
+}
+
+.hosting-servers-shell :deep([data-pyro-server-list-root].h-full > .grow) {
+	height: auto;
+	width: 100%;
+}
+</style>

@@ -1488,7 +1488,7 @@ onBeforeUnmount(() => {
 
 	<div
 		ref="screenshotsPage"
-		class="flex h-full w-full flex-col gap-3"
+		class="flex min-h-full w-full flex-1 flex-col gap-3"
 		:class="{ 'justify-center': screenshots.length === 0 && !groupIdPendingNameEdit }"
 	>
 		<template v-if="screenshots.length > 0 || groupIdPendingNameEdit">
