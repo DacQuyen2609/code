@@ -501,6 +501,18 @@ fn main() {
                     .default_permission(
                         DefaultPermissionRule::AllowAllCommands,
                     ),
+            )
+            .plugin(
+                "wallpaper",
+                InlinedPlugin::new()
+                    .commands(&[
+                        "import_lively_wallpaper",
+                        "resolve_lively_wallpaper",
+                        "cleanup_lively_wallpapers",
+                    ])
+                    .default_permission(
+                        DefaultPermissionRule::AllowAllCommands,
+                    ),
             ),
     )
     .expect("Failed to run tauri-build");

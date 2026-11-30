@@ -354,6 +354,13 @@ fn main() {
                 tracing::warn!("Failed to set window shadow: {e}");
             }
 
+            if let Err(err) = api::wallpaper::ensure_wallpapers_scope(app.handle()) {
+                tracing::warn!(
+                    "Failed to initialize lively wallpapers asset scope: {:?}",
+                    err
+                );
+            }
+
             #[cfg(all(debug_assertions, target_os = "windows"))]
             if let Some(window) = app.get_window("main") {
                 let app_handle = app.handle().clone();
@@ -388,6 +395,7 @@ fn main() {
         .plugin(api::files::init())
         .plugin(api::ads::init())
         .plugin(api::friends::init())
+        .plugin(api::wallpaper::init())
         .plugin(api::worlds::init())
         .manage(PendingUpdateData::default())
         .manage(RestartAfterPendingUpdate::default())
