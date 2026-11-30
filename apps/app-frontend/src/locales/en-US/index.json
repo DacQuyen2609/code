@@ -194,6 +194,9 @@
   "app.appearance-settings.lively-wallpaper.empty-title": {
     "message": "No wallpaper selected"
   },
+  "app.appearance-settings.lively-wallpaper.image-load-failed": {
+    "message": "Failed to load the image wallpaper preview. Please try selecting the file again."
+  },
   "app.appearance-settings.lively-wallpaper.import-failed": {
     "message": "Could not import the selected file. Please choose a valid image or video."
   },
@@ -207,7 +210,7 @@
     "message": "Toggle wallpaper audio mute"
   },
   "app.appearance-settings.lively-wallpaper.optimizing-video": {
-    "message": "Optimizing HEVC video for playback..."
+    "message": "Optimizing video for playback..."
   },
   "app.appearance-settings.lively-wallpaper.title": {
     "message": "Lively Wallpaper"

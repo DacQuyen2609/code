@@ -10,8 +10,30 @@ export interface LivelyWallpaperAsset {
 	needsTranscode?: boolean
 }
 
+export interface PersistedLivelyWallpaperConfig {
+	filePath: string
+	fileName: string | null
+	kind: LivelyWallpaperKind
+	brightness: number
+	blur: number
+	volume: number
+	muted: boolean
+}
+
 export function getWallpaperServerUrl(): Promise<string> {
 	return invoke<string>('plugin:wallpaper|get_wallpaper_server_url')
+}
+
+export function getLivelyWallpaperConfig(): Promise<PersistedLivelyWallpaperConfig | null> {
+	return invoke<PersistedLivelyWallpaperConfig | null>(
+		'plugin:wallpaper|get_lively_wallpaper_config',
+	)
+}
+
+export function saveLivelyWallpaperConfig(
+	config: PersistedLivelyWallpaperConfig | null,
+): Promise<void> {
+	return invoke<void>('plugin:wallpaper|save_lively_wallpaper_config', { config })
 }
 
 export function importLivelyWallpaper(sourcePath: string): Promise<LivelyWallpaperAsset> {

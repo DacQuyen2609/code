@@ -31,6 +31,7 @@ const emit = defineEmits<{
 
 const importing = ref(false)
 const importError = ref<string | null>(null)
+const previewImageError = ref(false)
 const previewVideoEl = ref<HTMLVideoElement | null>(null)
 const previewVideoErrorCode = ref<number | null>(null)
 const previousUnmutedVolume = ref(50)
@@ -88,7 +89,12 @@ const messages = defineMessages({
 	},
 	optimizingVideo: {
 		id: 'app.appearance-settings.lively-wallpaper.optimizing-video',
-		defaultMessage: 'Optimizing HEVC video for playback...',
+		defaultMessage: 'Optimizing video for playback...',
+	},
+	imageLoadFailed: {
+		id: 'app.appearance-settings.lively-wallpaper.image-load-failed',
+		defaultMessage:
+			'Failed to load the image wallpaper preview. Please try selecting the file again.',
 	},
 	brightnessLabel: {
 		id: 'app.appearance-settings.lively-wallpaper.brightness',
@@ -145,7 +151,14 @@ const previewAssetUrl = computed(() => livelyWallpaper.getAssetUrl(props.modelVa
 
 const playbackErrorMessage = computed(() => {
 	if (importError.value) return importError.value
-	if (!hasMedia.value || !isVideo.value || isTranscodingCurrent.value) return null
+	if (!hasMedia.value) return null
+	if (!isVideo.value) {
+		if (previewImageError.value || livelyWallpaper.mediaError === 'network') {
+			return formatMessage(messages.imageLoadFailed)
+		}
+		return null
+	}
+	if (isTranscodingCurrent.value) return null
 
 	const previewCode = previewVideoErrorCode.value
 	const backgroundCode = livelyWallpaper.mediaError
@@ -165,6 +178,7 @@ const playbackErrorMessage = computed(() => {
 })
 
 watch(previewAssetUrl, () => {
+	previewImageError.value = false
 	previewVideoErrorCode.value = null
 })
 
@@ -195,6 +209,26 @@ watch(
 	{ immediate: true },
 )
 
+function handlePreviewImageLoaded(): void {
+	previewImageError.value = false
+}
+
+function handlePreviewImageError(event: Event): void {
+	const url = previewAssetUrl.value
+	const target = event.target as HTMLImageElement | null
+	console.error('Failed to load preview lively image:', {
+		src: url,
+		filePath: props.modelValue.filePath,
+		complete: target?.complete,
+		naturalWidth: target?.naturalWidth,
+		naturalHeight: target?.naturalHeight,
+	})
+	previewImageError.value = true
+	if (url) {
+		void livelyWallpaper.probeMediaUrl(url)
+	}
+}
+
 function handlePreviewVideoReady(event: Event): void {
 	const target = event.target as HTMLVideoElement | null
 	const filePath = props.modelValue.filePath
@@ -211,23 +245,46 @@ function handlePreviewVideoReady(event: Event): void {
 	previewVideoErrorCode.value = null
 }
 
-function handlePreviewVideoError(event: Event): void {
+async function handlePreviewVideoError(event: Event): Promise<void> {
 	const target = event.target as HTMLVideoElement | null
 	const code = target?.error?.code ?? 4
+	const url = previewAssetUrl.value
+	const filePath = props.modelValue.filePath
 	console.error('Failed to play preview lively video:', {
 		code,
 		message: target?.error?.message,
-		src: previewAssetUrl.value,
+		networkState: target?.networkState,
+		readyState: target?.readyState,
+		src: url,
+		filePath,
 	})
-	const filePath = props.modelValue.filePath
-	const isLoopback = Boolean(previewAssetUrl.value?.startsWith('http://127.0.0.1:'))
-	const shouldTryTranscode =
-		isLoopback && Boolean(filePath) && (livelyWallpaper.needsTranscode(filePath) || code === 3)
 	previewVideoErrorCode.value = code
-	if (shouldTryTranscode) {
+	const isLoopback = Boolean(url?.startsWith('http://127.0.0.1:'))
+	if ((code !== 3 && code !== 4) || !isLoopback || !filePath) {
+		return
+	}
+	if (livelyWallpaper.needsTranscode(filePath)) {
 		void livelyWallpaper.ensurePlayableVideo(filePath, props.modelValue.fileName, {
-			force: code === 3,
+			force: true,
 		})
+		return
+	}
+	if (!livelyWallpaper.hasAttemptedTranscode(filePath)) {
+		const probe = await livelyWallpaper.probeMediaUrl(url)
+		if (isUnmounted || props.modelValue.filePath !== filePath || previewAssetUrl.value !== url) {
+			return
+		}
+		if (probe.ok) {
+			console.info(
+				'[lively-wallpaper] Preview loopback URL reachable; triggering one-time H.264/AAC transcode fallback:',
+				{ status: probe.status, contentType: probe.contentType, filePath },
+			)
+			void livelyWallpaper.ensurePlayableVideo(filePath, props.modelValue.fileName, {
+				force: true,
+			})
+		} else {
+			console.error('[lively-wallpaper] Preview loopback URL probe failed:', probe)
+		}
 	}
 }
 
@@ -279,6 +336,7 @@ async function selectWallpaperMedia(): Promise<void> {
 function clearWallpaper(): void {
 	pickEpoch += 1
 	importError.value = null
+	previewImageError.value = false
 	previewVideoErrorCode.value = null
 	void livelyWallpaper.cancelTranscode()
 	updateConfig({ ...DEFAULT_LIVELY_WALLPAPER_CONFIG })
@@ -346,10 +404,14 @@ function toggleMute(): void {
 							aria-hidden="true"
 						/>
 						<img
-							v-else-if="hasMedia && modelValue.kind === 'image' && previewAssetUrl"
+							v-else-if="
+								hasMedia && modelValue.kind === 'image' && previewAssetUrl && !previewImageError
+							"
 							:src="previewAssetUrl"
 							alt=""
 							class="h-full w-full object-cover"
+							@load="handlePreviewImageLoaded"
+							@error="handlePreviewImageError"
 						/>
 						<video
 							v-else-if="hasMedia && isVideo && previewAssetUrl && previewVideoErrorCode === null"

@@ -159,7 +159,7 @@ const { saved, current, changes, saving, hasChanges, reset, save } = useSavable(
 
 		if (wallpaperChanged) {
 			const nextWallpaper = toWallpaperConfig(value)
-			livelyWallpaper.setPreferred(nextWallpaper)
+			await livelyWallpaper.savePreferred(nextWallpaper)
 			livelyWallpaper.setPreview(null)
 			await livelyWallpaper.cleanupUnusedWallpapers(nextWallpaper.filePath)
 		}
@@ -255,7 +255,8 @@ watch(
 async function saveAppearanceSettings(): Promise<void> {
 	try {
 		await save()
-	} catch {
+	} catch (err) {
+		console.error('Failed to save appearance settings:', err)
 		return
 	}
 }
@@ -268,6 +269,7 @@ async function resetAppearanceSettings(): Promise<void> {
 }
 
 onMounted(() => {
+	void livelyWallpaper.hydrateWallpaper()
 	settingsModal.registerUnsavedChangesController({
 		hasChanges: () => hasChanges.value,
 		getOriginal: () => saved.value,
@@ -281,8 +283,11 @@ onMounted(() => {
 onBeforeUnmount(() => {
 	theme.preview = null
 	theme.uiThemePreview = null
+	const discardedPreviewPath = livelyWallpaper.preview?.filePath ?? null
 	livelyWallpaper.setPreview(null)
-	void livelyWallpaper.cleanupUnusedWallpapers(livelyWallpaper.preferred.filePath)
+	if (discardedPreviewPath && discardedPreviewPath !== livelyWallpaper.preferred.filePath) {
+		void livelyWallpaper.cleanupUnusedWallpapers(livelyWallpaper.preferred.filePath)
+	}
 	settingsModal.registerUnsavedChangesController(null)
 })
 

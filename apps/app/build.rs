@@ -513,6 +513,8 @@ fn main() {
                         "transcode_wallpaper_video",
                         "cancel_wallpaper_transcode",
                         "get_wallpaper_server_url",
+                        "get_lively_wallpaper_config",
+                        "save_lively_wallpaper_config",
                         "cleanup_lively_wallpapers",
                     ])
                     .default_permission(

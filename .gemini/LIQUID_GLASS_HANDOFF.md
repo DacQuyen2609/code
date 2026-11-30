@@ -2,8 +2,8 @@
 
 ## Current State
 - **Git Branch:** `ui-liquid-glass`
-- **Base Commit:** `c0349eef6e32d2fdf68dbd16e59fbbc8368d953c`
-- **Phase:** Phase 6 + Bugfix Pass + HEVC Auto-Transcode / Discover Perf + Loopback Wallpaper Server & Discover Freeze Fix — **Complete** (verified builds and checks).
+- **Base Commit:** `d4fa5a9df9ea46c2c7b624d95c1b702f20a30372`
+- **Phase:** Phase 6 + Bugfix Pass + HEVC Auto-Transcode / Discover Perf + Loopback HTTP Hardening, Config Persistence & Video Fallback — **Complete** (verified tests, builds, and checks).
 - **Plan / Spec Artifact:** [`.gemini/LIQUID_GLASS_PLAN.md`](.gemini/LIQUID_GLASS_PLAN.md)
 
 ## Completed Tasks
@@ -70,6 +70,19 @@
   - Updated `apps/app-frontend/src/App.vue` to wrap `<component :is="Component"></component>` in `<KeepAlive include="BrowsePage">` inside `<Suspense>` and idle-prewarm `preloadBrowseTags()` + the `/browse/:projectType` route chunk 600ms after `stateInitialized`.
   - Added `contain: layout style;` to `.app-sidebar #sidebar-teleport-target` in `apps/app-frontend/src/assets/stylesheets/liquid-glass.scss` and confirmed zero `backdrop-filter`, SVG `url(#lg-refract-*)`, or `transition: all` rules apply to `ProjectCard` rows or filter checkboxes.
 
+## Completed Loopback Hardening, Persistence & Video Fallback Pass (After `d4fa5a9df`)
+- **Bug 1 (P0 — Loopback Wallpaper HTTP Server & CSP):**
+  - Updated `apps/app/tauri.conf.json` to permit `http://127.0.0.1:*` and `http://localhost:*` across `csp.connect-src`, `csp.img-src`, and `csp.media-src`, and added `"macros"` + `"rt-multi-thread"` to `tokio` in `apps/app/Cargo.toml`.
+  - Hardened `apps/app/src/api/wallpaper.rs` (`handle_http_connection`, `format_http_response_head`, `create_wallpaper_listener_and_info`): enabled `TCP_NODELAY`, HTTP/1.1 persistent keep-alive (up to 64 requests/connection, 15s idle timeout, pipelined `header_buf.drain`, clean empty EOF return without `400 Bad Request`), `Access-Control-Allow-Private-Network: true`, `Cross-Origin-Resource-Policy: cross-origin`, `Cache-Control: no-store`, CRLF headers, origin/absolute request-target handling, `HEAD` `Range` support, request/status `tracing::debug!` + `tracing::warn!` logging, and graceful socket drain before teardown.
+  - Added automated Rust HTTP tests in `apps/app/src/api/wallpaper.rs` (`api::wallpaper::tests::loopback_server_serves_jpeg_and_mp4_range`) covering keep-alive JPEG `200`, `HEAD` `200`, MP4 `206 Partial Content` (`bytes=0-1023`, `bytes=1024-2047`), `416`, `403`, `404`, and `204 OPTIONS` CORS/PNA headers.
+- **Bug 2 (P0 — Saved Image Wallpaper Resetting on Settings Reopen):**
+  - Added durable `$APPDATA/lively-wallpaper.json` storage (`PersistedLivelyWallpaperConfig`, `get_lively_wallpaper_config`, `save_lively_wallpaper_config`) in `apps/app/src/api/wallpaper.rs`, `apps/app/build.rs`, `apps/app-frontend/src/platform/wallpaper.ts`, and `apps/app-frontend/src/composables/use-lively-wallpaper.ts` (`savePreferred`, startup fallback load in `hydrateWallpaper`), serialized with `WALLPAPER_FS_LOCK`.
+  - Hardened `cleanup_lively_wallpapers` (`cleanup_wallpapers_in_dir`, `same_managed_path`) to preserve both `keep_file_path` and `$APPDATA/lively-wallpaper.json` and abort (`Ok(0)`) if a non-empty `keep_file_path` fails canonicalization (verified in `cleanup_preserves_kept_and_persisted_files_and_aborts_on_missing_keep` and `persisted_config_json_roundtrip`).
+  - Prevented `hydrateWallpaper()` from silently wiping `state.preferred` / `localStorage` on resolve failure, updated `apps/app-frontend/src/features/settings/display/appearance-settings.vue` (`await savePreferred`, `hydrateWallpaper()` in `onMounted`, conditional unmount cleanup only when discarding an unsaved preview), and added `@error` handlers + `<ImageIcon />` preview fallback in `lively-wallpaper.vue` and `lively-wallpaper-settings.vue` (`apps/app-frontend/src/locales/en-US/index.json`).
+- **Bug 3 (P1 — Format/Codec Video Auto-Transcode & Diagnostics):**
+  - Updated `detect_needs_transcode_async` in `apps/app/src/api/wallpaper.rs` to inspect both `codec_name` and `pix_fmt` (`yuv420p` / `yuvj420p` / `nv12` for H.264) and added explicit `ffprobe`, `ffmpeg`, import, and transcode timing/error `tracing` logs.
+  - Added `probeMediaUrl` (`HEAD` with `Range: bytes=0-0` fallback) and `hasAttemptedTranscode` in `use-lively-wallpaper.ts`; updated `handleVideoError` (`lively-wallpaper.vue`) and `handlePreviewVideoError` (`lively-wallpaper-settings.vue`) to verify loopback HTTP reachability (`200`/`206`) on `code === 3 || code === 4` and trigger the one-time FFmpeg H.264/AAC transcode fallback when reachable.
+
 ## Remaining Tasks
 - None (ready for user interactive verification in `pnpm app:dev`).
 
@@ -117,14 +130,14 @@
 - `.gemini/LIQUID_GLASS_HANDOFF.md`
 
 ## Verification Results (Post-Final-Edit)
-- `npx --yes pnpm@12.11.2 prepr:frontend:app` → **PASS** (`0` exit code, `11 successful, 11 total`, `7 cached`, `Time: 27.375s`; `@modrinth/app-frontend:fix`: `0` ESLint errors, `12` pre-existing warnings in unrelated files).
-- `npx --yes pnpm@12.11.2 exec turbo run build --filter=@modrinth/app-frontend` → **PASS** (`0` exit code, `3 successful, 3 total`, `0 cached`, `Time: 28.757s`; `vite v8.0.3` built in `11.65s`).
-- `cargo check -p theseus_gui --features export-app-events` → **PASS** (`0` exit code, finished `dev` profile in `11.89s`, `0` errors/warnings).
-- `sass.compile('apps/app-frontend/src/assets/stylesheets/liquid-glass.scss')` + selector/token audit → **PASS** (`CSS_BYTES: 150511`, `UNSCOPED: 0 []`, `GLUED: 0 []`, `UNUSED_DEFS: []`, `UNDEFINED_REFS: []`, `TRANSITION_ALL: []`).
-- Scope & preservation guard (`git diff --name-only c0349eef6`) → `0` changes in `apps/frontend` or `packages/ui`; `show_window` / `ensure_window_visible_windows` in `apps/app/src/main.rs` + `App.vue` and `grid-template-rows: minmax(0, 1fr)` remain intact.
+- `cargo test -p theseus_gui --features export-app-events` → **PASS** (`0` exit code; `4 passed; 0 failed; 0 ignored; finished in 0.01s`, including `loopback_server_serves_jpeg_and_mp4_range`, `cleanup_preserves_kept_and_persisted_files_and_aborts_on_missing_keep`, and `persisted_config_json_roundtrip`).
+- `npx --yes pnpm@12.11.2 prepr:frontend:app` → **PASS** (`0` exit code, `11 successful, 11 total`, `Time: 26.729s`, `0` ESLint errors).
+- `cargo check -p theseus_gui --features export-app-events` → **PASS** (`0` exit code, finished `dev` profile in `1m 13s`, `0` errors/warnings).
+- `npx --yes pnpm@12.11.2 exec turbo run build --filter=@modrinth/app-frontend` → **PASS** (`0` exit code, `3 successful, 3 total`, `0` cached, `Time: 21.221s`; `vite v8.0.3` built in `9.65s`).
+- Scope & preservation guard (`git diff --name-only d4fa5a9df`) → `0` changes in `apps/frontend`, `packages/ui`, `browse-page.vue`, `tags-cache.ts`, `App.vue`, `nav-lens.vue`, or `liquid-glass.scss`; `show_window` / `ensure_window_visible_windows` in `apps/app/src/main.rs` + `App.vue` and `<KeepAlive include="BrowsePage">` remain intact.
 
 ## Next Step (Interactive Verification)
 1. Run `pnpm app:dev` (with `.env` in `packages/app-lib/` and `JAVA_HOME` set) on Windows to verify interactively:
-   - Select both an image wallpaper (e.g., `anastasia.jpg`) and `.mp4`/`.mov`/`.mkv`/`.webm` videos including HEVC/H.265 (e.g., `furina-bg.mp4`) in **Settings → Appearance → Lively Wallpaper**; confirm URLs resolve over `http://127.0.0.1:<port>/<token>/<safe-ascii-filename>` with zero `MEDIA_BLOCKED` errors, no unnecessary `ffmpeg` loop on images or H.264 videos, and smooth playback in both Settings preview and app background (with single-pass fast transcoding if `ffprobe` detects an incompatible codec).
-   - Switch between `Home`, `Discover content`, `Library`, `Hosting`, and `Screenshots` in `Liquid Glass` mode and verify smooth instant sliding of the left nav lens with no ~500ms route-entry freeze.
-   - Switch back to `Default` theme (with no wallpaper active) to confirm 100% unchanged visual appearance.
+   - Select `anastasia.jpeg`, verify Settings preview & background render crisp JPEG over `http://127.0.0.1:<port>/...` (`200 OK`), click **Save**, close and reopen Settings (and restart app) to confirm the saved image wallpaper stays persisted cleanly.
+   - Select `furina-bg.mp4` (or an HEVC `.mp4`/`.mkv`), verify `ffprobe`/probe logs and confirm either direct playback or automatic one-time `ffmpeg` optimization (`"Optimizing video for playback..."`) updating to a working H.264/AAC MP4.
+   - Confirm switching into **Discover content** remains fast and smooth with zero regression.

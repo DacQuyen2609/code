@@ -3,14 +3,17 @@ import { computed, reactive } from 'vue'
 import {
 	cancelWallpaperTranscode,
 	cleanupLivelyWallpapers,
+	getLivelyWallpaperConfig,
 	importLivelyWallpaper,
 	type LivelyWallpaperAsset,
 	type LivelyWallpaperKind,
+	type PersistedLivelyWallpaperConfig,
 	resolveLivelyWallpaper,
+	saveLivelyWallpaperConfig,
 	transcodeWallpaperVideo,
 } from '@/platform/wallpaper.ts'
 
-export type { LivelyWallpaperAsset, LivelyWallpaperKind }
+export type { LivelyWallpaperAsset, LivelyWallpaperKind, PersistedLivelyWallpaperConfig }
 
 export type LivelyWallpaperMediaError =
 	| 'codec'
@@ -18,6 +21,13 @@ export type LivelyWallpaperMediaError =
 	| 'transcode-failed'
 	| 'network'
 	| 'unknown'
+
+export interface MediaProbeResult {
+	ok: boolean
+	status: number | null
+	contentType: string | null
+	error?: string
+}
 
 export interface LivelyWallpaperConfig {
 	filePath: string | null
@@ -152,38 +162,70 @@ const hasWallpaper = computed<boolean>(() =>
 
 let activeHydrationPromise: Promise<void> | null = null
 
+function toPersistedWallpaperConfig(
+	config: LivelyWallpaperConfig,
+): PersistedLivelyWallpaperConfig | null {
+	if (!config.filePath || !config.kind) {
+		return null
+	}
+	return {
+		filePath: config.filePath,
+		fileName: config.fileName,
+		kind: config.kind,
+		brightness: config.brightness,
+		blur: config.blur,
+		volume: config.volume,
+		muted: config.muted,
+	}
+}
+
 async function hydrateWallpaper(): Promise<void> {
 	if (activeHydrationPromise) {
 		return activeHydrationPromise
 	}
 
-	const targetPath = state.preferred.filePath
-	if (!targetPath) {
-		return
-	}
-	if (isLoopbackMediaUrl(state.assetUrls[targetPath])) {
-		return
-	}
-
 	activeHydrationPromise = (async () => {
 		try {
+			if (!state.preferred.filePath) {
+				try {
+					const persisted = await getLivelyWallpaperConfig()
+					if (persisted?.filePath) {
+						const restored = normalizeLivelyWallpaperConfig(persisted)
+						state.preferred = restored
+						persistWallpaperConfig(restored)
+					}
+				} catch (err) {
+					console.warn('Failed to load persisted lively wallpaper config from disk:', err)
+				}
+			}
+
+			const targetPath = state.preferred.filePath
+			if (!targetPath) {
+				return
+			}
+			if (isLoopbackMediaUrl(state.assetUrls[targetPath])) {
+				return
+			}
+
 			const resolved = await resolveLivelyWallpaper(targetPath)
 			if (resolved) {
 				state.assetUrls[targetPath] = resolved.assetUrl
 				state.assetUrls[resolved.filePath] = resolved.assetUrl
 				needsTranscodeByPath.set(resolved.filePath, Boolean(resolved.needsTranscode))
 				if (resolved.filePath !== targetPath && state.preferred.filePath === targetPath) {
-					setPreferred({
+					await savePreferred({
 						...state.preferred,
 						filePath: resolved.filePath,
 						kind: resolved.kind,
 					})
 				}
 			} else if (state.preferred.filePath === targetPath) {
-				setPreferred({ ...DEFAULT_LIVELY_WALLPAPER_CONFIG })
+				console.warn('Saved lively wallpaper could not be resolved on disk:', targetPath)
+				state.mediaError = 'network'
 			}
 		} catch (err) {
 			console.warn('Failed to resolve lively wallpaper on startup:', err)
+			state.mediaError = 'network'
 		} finally {
 			activeHydrationPromise = null
 		}
@@ -208,6 +250,53 @@ function needsTranscode(filePath: string | null | undefined): boolean {
 	if (transcodedPaths.has(filePath)) return false
 	if (filePath.toLowerCase().endsWith('.mkv')) return true
 	return Boolean(needsTranscodeByPath.get(filePath))
+}
+
+function hasAttemptedTranscode(filePath: string | null | undefined): boolean {
+	if (!filePath) return false
+	return (
+		transcodedPaths.has(filePath) ||
+		failedTranscodePaths.has(filePath) ||
+		inFlightTranscodes.has(filePath)
+	)
+}
+
+async function probeMediaUrl(url: string | null | undefined): Promise<MediaProbeResult> {
+	if (!isLoopbackMediaUrl(url) || !url) {
+		return { ok: false, status: null, contentType: null, error: 'not-loopback' }
+	}
+
+	const controller = new AbortController()
+	const timer = setTimeout(() => controller.abort(), 4000)
+
+	try {
+		let response = await fetch(url, {
+			method: 'HEAD',
+			cache: 'no-store',
+			signal: controller.signal,
+		})
+		if (response.status === 405) {
+			response = await fetch(url, {
+				method: 'GET',
+				headers: { Range: 'bytes=0-0' },
+				cache: 'no-store',
+				signal: controller.signal,
+			})
+		}
+		const result: MediaProbeResult = {
+			ok: response.status === 200 || response.status === 206,
+			status: response.status,
+			contentType: response.headers.get('content-type'),
+		}
+		console.info('[lively-wallpaper] probeMediaUrl result:', { url, ...result })
+		return result
+	} catch (err) {
+		const message = err instanceof Error ? err.message : String(err)
+		console.error('[lively-wallpaper] probeMediaUrl failed:', { url, error: message })
+		return { ok: false, status: null, contentType: null, error: message }
+	} finally {
+		clearTimeout(timer)
+	}
 }
 
 async function cancelTranscode(): Promise<void> {
@@ -269,7 +358,7 @@ async function ensurePlayableVideo(
 			}
 
 			if (state.preferred.filePath === filePath) {
-				setPreferred({
+				await savePreferred({
 					...state.preferred,
 					filePath: asset.filePath,
 					kind: 'video',
@@ -303,13 +392,30 @@ async function ensurePlayableVideo(
 	return job
 }
 
-function setPreferred(next: LivelyWallpaperConfig): void {
+function applyPreferredConfig(next: LivelyWallpaperConfig): PersistedLivelyWallpaperConfig | null {
 	const normalized = normalizeLivelyWallpaperConfig(next)
 	if (normalized.filePath !== state.preferred.filePath || !normalized.filePath) {
 		state.mediaError = null
 	}
 	state.preferred = normalized
 	persistWallpaperConfig(normalized)
+	return toPersistedWallpaperConfig(normalized)
+}
+
+function setPreferred(next: LivelyWallpaperConfig): void {
+	const persisted = applyPreferredConfig(next)
+	void saveLivelyWallpaperConfig(persisted).catch((err) => {
+		console.warn('Failed to persist lively wallpaper config to disk:', err)
+	})
+}
+
+async function savePreferred(next: LivelyWallpaperConfig): Promise<void> {
+	const persisted = applyPreferredConfig(next)
+	try {
+		await saveLivelyWallpaperConfig(persisted)
+	} catch (err) {
+		console.warn('Failed to persist lively wallpaper config to disk:', err)
+	}
 }
 
 function setPreview(next: LivelyWallpaperConfig | null): void {
@@ -351,9 +457,12 @@ const store = reactive({
 	hydrateWallpaper,
 	importWallpaper,
 	needsTranscode,
+	hasAttemptedTranscode,
+	probeMediaUrl,
 	ensurePlayableVideo,
 	cancelTranscode,
 	setPreferred,
+	savePreferred,
 	setPreview,
 	setMediaError,
 	getAssetUrl,

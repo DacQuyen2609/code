@@ -156,6 +156,26 @@ function handleVideoMetadata(event: Event): void {
 	}
 }
 
+function handleImageLoaded(): void {
+	wallpaper.setMediaError(null)
+}
+
+function handleImageError(event: Event): void {
+	const url = wallpaper.activeAssetUrl
+	const target = event.target as HTMLImageElement | null
+	console.error('Failed to load background lively image:', {
+		src: url,
+		filePath: wallpaper.active.filePath,
+		complete: target?.complete,
+		naturalWidth: target?.naturalWidth,
+		naturalHeight: target?.naturalHeight,
+	})
+	if (url) {
+		void wallpaper.probeMediaUrl(url)
+	}
+	wallpaper.setMediaError('network')
+}
+
 function handleVideoLoaded(event: Event): void {
 	const target = event.target as HTMLVideoElement | null
 	if (
@@ -173,26 +193,59 @@ function handleVideoLoaded(event: Event): void {
 	void syncVideoPlayback()
 }
 
-function handleVideoError(event: Event): void {
+async function handleVideoError(event: Event): Promise<void> {
 	clearTranscodeWatchdog()
 	const target = event.target as HTMLVideoElement | null
 	const code = target?.error?.code
+	const url = wallpaper.activeAssetUrl
+	const currentFilePath = wallpaper.active.filePath
 	console.error('Failed to play background lively video:', {
 		code,
 		message: target?.error?.message,
-		src: wallpaper.activeAssetUrl,
+		networkState: target?.networkState,
+		readyState: target?.readyState,
+		src: url,
+		filePath: currentFilePath,
+		needsTranscode: wallpaper.needsTranscode(currentFilePath),
 	})
-	const currentFilePath = wallpaper.active.filePath
-	const isLoopback = Boolean(wallpaper.activeAssetUrl?.startsWith('http://127.0.0.1:'))
-	const shouldTryTranscode =
-		isLoopback &&
-		Boolean(currentFilePath) &&
-		(wallpaper.needsTranscode(currentFilePath) || code === 3)
+	const isLoopback = Boolean(url?.startsWith('http://127.0.0.1:'))
 	if (code === 3 || code === 4) {
-		if (!shouldTryTranscode || !triggerAutoTranscode(currentFilePath, code === 3)) {
+		if (!isLoopback || !currentFilePath) {
 			if (!wallpaper.mediaError) {
-				wallpaper.setMediaError('codec')
+				wallpaper.setMediaError('network')
 			}
+			return
+		}
+		if (wallpaper.needsTranscode(currentFilePath)) {
+			triggerAutoTranscode(currentFilePath, true)
+			return
+		}
+		if (!wallpaper.hasAttemptedTranscode(currentFilePath)) {
+			const probe = await wallpaper.probeMediaUrl(url)
+			if (
+				isDisposed ||
+				wallpaper.active.filePath !== currentFilePath ||
+				wallpaper.activeAssetUrl !== url
+			) {
+				return
+			}
+			if (probe.ok) {
+				console.info(
+					'[lively-wallpaper] Loopback video URL reachable; triggering one-time H.264/AAC transcode fallback:',
+					{ status: probe.status, contentType: probe.contentType, filePath: currentFilePath },
+				)
+				triggerAutoTranscode(currentFilePath, true)
+			} else {
+				console.error(
+					'[lively-wallpaper] Loopback video URL probe failed; skipping ffmpeg transcode:',
+					probe,
+				)
+				wallpaper.setMediaError('network')
+			}
+			return
+		}
+		if (!wallpaper.mediaError) {
+			wallpaper.setMediaError('codec')
 		}
 	} else if (code === 2) {
 		wallpaper.setMediaError('network')
@@ -359,6 +412,8 @@ onBeforeUnmount(() => {
 			decoding="async"
 			class="lively-wallpaper-media"
 			:style="mediaStyle"
+			@load="handleImageLoaded"
+			@error="handleImageError"
 		/>
 		<video
 			v-else-if="wallpaper.active.kind === 'video'"
