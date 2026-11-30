@@ -23,12 +23,13 @@
 	background: transparent;
 	backdrop-filter: none;
 	-webkit-backdrop-filter: none;
+	filter: none !important;
 	border-color: var(--lg-border);
 	box-shadow: var(--lg-rim-shadow-card);
 	transition:
 		border-color 0.24s var(--lg-ease-fluid),
 		box-shadow 0.28s var(--lg-ease-fluid),
-		transform 0.34s var(--lg-ease-spring),
+		transform 0.26s var(--lg-ease-fluid),
 		scale 0.34s var(--lg-ease-spring);
 
 	&::before {
@@ -124,7 +125,6 @@
 	--lg-backdrop-tooltip: none;
 	--lg-backdrop-overlay: none;
 	--lg-backdrop-card: none;
-	--lg-backdrop-card-hover: none;
 	--lg-wallpaper-backdrop: none;
 
 	--lg-chrome-bg: var(--lg-fallback-chrome-bg);
@@ -133,10 +133,19 @@
 	--lg-wallpaper-content-cushion: transparent;
 	--lg-wallpaper-chrome-bg: var(--lg-fallback-chrome-bg);
 	--lg-wallpaper-sidebar-bg: var(--lg-fallback-sidebar-bg);
+	--lg-wallpaper-sidebar-fade-bg: linear-gradient(
+		to bottom,
+		transparent,
+		var(--lg-fallback-content-bg) 85%
+	);
+	--lg-sidebar-card-bg: var(--lg-fallback-card-bg);
 	--lg-card-optical-bg: var(--lg-fallback-card-bg);
-	--lg-card-optical-hover-bg: var(--lg-fallback-card-bg);
+	--lg-card-hover-glint: none;
+	--lg-card-pointer-sheen: transparent;
 	--lg-card-text-shadow: none;
 	--lg-card-meta-text-shadow: none;
+	--lg-chrome-text-shadow: none;
+	--lg-chrome-icon-shadow: none;
 	--lg-sidebar-upgrade-bg: var(--lg-fallback-chrome-bg);
 	--lg-content-canvas-bg: var(--lg-fallback-content-bg);
 	--lg-sticky-bar-bg: var(--lg-fallback-content-bg);
@@ -159,8 +168,8 @@
 		background: var(--lg-fallback-content-bg);
 	}
 
-	.app-sidebar::after {
-		opacity: 0.45;
+	section[data-tauri-drag-region-exclude] {
+		background: var(--lg-fallback-chrome-bg);
 	}
 
 	.lg-nav-lens {
@@ -207,30 +216,37 @@ html[data-ui-theme='liquid-glass'] {
 	--lg-wallpaper-content-cushion: transparent;
 	--lg-wallpaper-chrome-bg: linear-gradient(
 		160deg,
-		rgba(255, 255, 255, 0.12) 0%,
-		rgba(255, 255, 255, 0.03) 54%,
-		rgba(165, 243, 252, 0.07) 100%
+		rgba(255, 255, 255, 0.09) 0%,
+		rgba(12, 18, 28, 0.1) 54%,
+		rgba(165, 243, 252, 0.05) 100%
 	);
 	--lg-wallpaper-sidebar-bg: linear-gradient(
 		155deg,
-		rgba(255, 255, 255, 0.13) 0%,
-		rgba(255, 255, 255, 0.03) 54%,
-		rgba(27, 217, 106, 0.07) 100%
+		rgba(255, 255, 255, 0.1) 0%,
+		rgba(12, 18, 28, 0.12) 54%,
+		rgba(165, 243, 252, 0.05) 100%
 	);
+	--lg-wallpaper-sidebar-fade-bg: transparent;
 	--lg-scrollbar-thumb: rgba(255, 255, 255, 0.24);
 	--lg-scrollbar-thumb-hover: rgba(255, 255, 255, 0.42);
 
 	--lg-chrome-bg: linear-gradient(
 		160deg,
-		rgba(255, 255, 255, 0.14) 0%,
-		rgba(15, 21, 32, 0.22) 52%,
-		rgba(165, 243, 252, 0.08) 100%
+		rgba(255, 255, 255, 0.1) 0%,
+		rgba(14, 20, 31, 0.16) 54%,
+		rgba(186, 230, 253, 0.06) 100%
 	);
 	--lg-sidebar-bg: linear-gradient(
 		155deg,
-		rgba(255, 255, 255, 0.15) 0%,
-		rgba(14, 21, 29, 0.24) 52%,
-		rgba(27, 217, 106, 0.09) 100%
+		rgba(255, 255, 255, 0.11) 0%,
+		rgba(14, 20, 31, 0.18) 54%,
+		rgba(186, 230, 253, 0.06) 100%
+	);
+	--lg-sidebar-card-bg: linear-gradient(
+		145deg,
+		rgba(255, 255, 255, 0.11) 0%,
+		rgba(14, 20, 31, 0.16) 54%,
+		rgba(186, 230, 253, 0.06) 100%
 	);
 	--lg-sidebar-fade-bg: linear-gradient(to bottom, rgba(13, 19, 27, 0), rgba(13, 19, 27, 0.84) 82%);
 	--lg-sidebar-upgrade-bg: linear-gradient(
@@ -279,12 +295,19 @@ html[data-ui-theme='liquid-glass'] {
 		rgba(14, 20, 31, 0.22) 52%,
 		rgba(186, 230, 253, 0.08) 100%
 	);
-	--lg-card-optical-hover-bg: linear-gradient(
-		145deg,
-		rgba(255, 255, 255, 0.22) 0%,
-		rgba(18, 25, 38, 0.26) 52%,
-		rgba(186, 230, 253, 0.14) 100%
+	--lg-card-hover-glint: radial-gradient(
+		115% 65% at 16% 0%,
+		rgba(255, 255, 255, 0.14) 0%,
+		transparent 54%
 	);
+	--lg-card-pointer-sheen: rgba(255, 255, 255, 0.16);
+	--lg-card-pointer-sheen-layer: radial-gradient(
+		180px circle at var(--mx, 50%) var(--my, 0%),
+		var(--lg-card-pointer-sheen) 0%,
+		transparent 68%
+	);
+	--lg-chrome-text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+	--lg-chrome-icon-shadow: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.45));
 	--lg-card-text-shadow: 0 1px 2px rgba(0, 0, 0, 0.56);
 	--lg-card-meta-text-shadow: 0 1px 2px rgba(0, 0, 0, 0.46);
 	--lg-table-shell-bg: linear-gradient(
@@ -460,7 +483,7 @@ html[data-ui-theme='liquid-glass'] {
 		inset 0 1px 1px rgba(255, 255, 255, 0.56), inset 0 -1px 1px rgba(255, 163, 71, 0.3),
 		0 4px 14px rgba(255, 163, 71, 0.2);
 
-	--lg-backdrop: blur(11px) saturate(215%) brightness(1.07);
+	--lg-backdrop: blur(5px) saturate(205%) brightness(1.04);
 	--lg-backdrop-capsule: blur(8px) saturate(210%) brightness(1.06);
 	--lg-backdrop-lens: blur(3px) saturate(225%) brightness(1.12);
 	--lg-backdrop-pill: blur(4px) saturate(220%) brightness(1.08);
@@ -471,15 +494,13 @@ html[data-ui-theme='liquid-glass'] {
 	--lg-backdrop-tooltip: blur(9px) saturate(205%) brightness(1.06);
 	--lg-backdrop-overlay: blur(6px) saturate(145%);
 	--lg-backdrop-card: blur(5px) saturate(205%) brightness(1.06);
-	--lg-backdrop-card-hover: blur(5px) saturate(215%) brightness(1.08);
-	--lg-wallpaper-backdrop: blur(11px) saturate(205%) brightness(1.02);
+	--lg-wallpaper-backdrop: blur(5px) saturate(205%) brightness(1.03);
 
 	&[data-lg-refraction='on'] {
 		--lg-backdrop-lens: blur(4px) saturate(225%) brightness(1.12);
 		--lg-backdrop-pill: blur(4px) saturate(220%) url(#lg-refract-pill) brightness(1.08);
 		--lg-backdrop-popover: blur(10px) saturate(215%) url(#lg-refract-panel) brightness(1.07);
 		--lg-backdrop-modal: blur(11px) saturate(215%) url(#lg-refract-panel) brightness(1.07);
-		--lg-backdrop-card-hover: blur(5px) saturate(215%) url(#lg-refract-panel) brightness(1.08);
 	}
 
 	--lg-fallback-chrome-bg: linear-gradient(180deg, #1b2029 0%, #151921 100%);
@@ -510,30 +531,36 @@ html[data-ui-theme='liquid-glass'] {
 		--lg-wallpaper-content-cushion: transparent;
 		--lg-wallpaper-chrome-bg: linear-gradient(
 			160deg,
-			rgba(255, 255, 255, 0.56) 0%,
-			rgba(241, 246, 252, 0.3) 54%,
-			rgba(255, 255, 255, 0.48) 100%
+			rgba(255, 255, 255, 0.42) 0%,
+			rgba(241, 246, 252, 0.22) 54%,
+			rgba(255, 255, 255, 0.36) 100%
 		);
 		--lg-wallpaper-sidebar-bg: linear-gradient(
 			155deg,
-			rgba(255, 255, 255, 0.58) 0%,
-			rgba(236, 246, 241, 0.32) 52%,
-			rgba(255, 255, 255, 0.5) 100%
+			rgba(255, 255, 255, 0.44) 0%,
+			rgba(241, 246, 252, 0.24) 54%,
+			rgba(255, 255, 255, 0.38) 100%
 		);
 		--lg-scrollbar-thumb: rgba(15, 23, 42, 0.22);
 		--lg-scrollbar-thumb-hover: rgba(15, 23, 42, 0.4);
 
 		--lg-chrome-bg: linear-gradient(
 			160deg,
-			rgba(255, 255, 255, 0.72) 0%,
-			rgba(239, 245, 252, 0.46) 54%,
-			rgba(255, 255, 255, 0.62) 100%
+			rgba(255, 255, 255, 0.46) 0%,
+			rgba(239, 245, 252, 0.28) 54%,
+			rgba(255, 255, 255, 0.4) 100%
 		);
 		--lg-sidebar-bg: linear-gradient(
 			155deg,
-			rgba(255, 255, 255, 0.74) 0%,
-			rgba(236, 246, 241, 0.46) 52%,
-			rgba(255, 255, 255, 0.62) 100%
+			rgba(255, 255, 255, 0.48) 0%,
+			rgba(239, 245, 252, 0.3) 54%,
+			rgba(255, 255, 255, 0.42) 100%
+		);
+		--lg-sidebar-card-bg: linear-gradient(
+			145deg,
+			rgba(255, 255, 255, 0.5) 0%,
+			rgba(239, 245, 252, 0.32) 56%,
+			rgba(255, 255, 255, 0.44) 100%
 		);
 		--lg-sidebar-fade-bg: linear-gradient(
 			to bottom,
@@ -586,12 +613,14 @@ html[data-ui-theme='liquid-glass'] {
 			rgba(239, 245, 252, 0.38) 56%,
 			rgba(255, 255, 255, 0.5) 100%
 		);
-		--lg-card-optical-hover-bg: linear-gradient(
-			145deg,
-			rgba(255, 255, 255, 0.72) 0%,
-			rgba(245, 249, 255, 0.52) 56%,
-			rgba(255, 255, 255, 0.66) 100%
+		--lg-card-hover-glint: radial-gradient(
+			115% 65% at 16% 0%,
+			rgba(255, 255, 255, 0.36) 0%,
+			transparent 54%
 		);
+		--lg-card-pointer-sheen: rgba(255, 255, 255, 0.42);
+		--lg-chrome-text-shadow: 0 1px 2px rgba(255, 255, 255, 0.72);
+		--lg-chrome-icon-shadow: drop-shadow(0 1px 2px rgba(255, 255, 255, 0.55));
 		--lg-card-text-shadow: 0 1px 1px rgba(255, 255, 255, 0.65);
 		--lg-card-meta-text-shadow: 0 1px 1px rgba(255, 255, 255, 0.55);
 		--lg-table-shell-bg: linear-gradient(
@@ -765,7 +794,7 @@ html[data-ui-theme='liquid-glass'] {
 			inset 0 1px 1px rgba(255, 255, 255, 0.92), inset 0 -1px 1px rgba(224, 131, 37, 0.22),
 			0 4px 14px rgba(224, 131, 37, 0.14);
 
-		--lg-backdrop: blur(11px) saturate(195%) brightness(1.02);
+		--lg-backdrop: blur(5px) saturate(195%) brightness(1.02);
 		--lg-backdrop-capsule: blur(8px) saturate(195%) brightness(1.02);
 		--lg-backdrop-lens: blur(3px) saturate(205%) brightness(1.03);
 		--lg-backdrop-pill: blur(4px) saturate(200%) brightness(1.03);
@@ -776,15 +805,13 @@ html[data-ui-theme='liquid-glass'] {
 		--lg-backdrop-tooltip: blur(9px) saturate(190%) brightness(1.02);
 		--lg-backdrop-overlay: blur(6px) saturate(145%);
 		--lg-backdrop-card: blur(5px) saturate(195%) brightness(1.03);
-		--lg-backdrop-card-hover: blur(5px) saturate(205%) brightness(1.04);
-		--lg-wallpaper-backdrop: blur(11px) saturate(195%) brightness(1.01);
+		--lg-wallpaper-backdrop: blur(5px) saturate(195%) brightness(1.02);
 
 		&[data-lg-refraction='on'] {
 			--lg-backdrop-lens: blur(4px) saturate(205%) brightness(1.03);
 			--lg-backdrop-pill: blur(4px) saturate(200%) url(#lg-refract-pill) brightness(1.03);
 			--lg-backdrop-popover: blur(10px) saturate(195%) url(#lg-refract-panel) brightness(1.02);
 			--lg-backdrop-modal: blur(11px) saturate(195%) url(#lg-refract-panel) brightness(1.02);
-			--lg-backdrop-card-hover: blur(5px) saturate(205%) url(#lg-refract-panel) brightness(1.04);
 		}
 
 		--lg-fallback-chrome-bg: linear-gradient(180deg, #f8fbff 0%, #edf3fa 100%);
@@ -817,30 +844,36 @@ html[data-ui-theme='liquid-glass'] {
 		--lg-wallpaper-content-cushion: transparent;
 		--lg-wallpaper-chrome-bg: linear-gradient(
 			160deg,
-			rgba(255, 255, 255, 0.11) 0%,
-			rgba(255, 255, 255, 0.025) 54%,
-			rgba(125, 211, 252, 0.06) 100%
+			rgba(255, 255, 255, 0.08) 0%,
+			rgba(6, 9, 14, 0.14) 54%,
+			rgba(125, 211, 252, 0.04) 100%
 		);
 		--lg-wallpaper-sidebar-bg: linear-gradient(
 			155deg,
-			rgba(255, 255, 255, 0.12) 0%,
-			rgba(255, 255, 255, 0.025) 54%,
-			rgba(27, 217, 106, 0.06) 100%
+			rgba(255, 255, 255, 0.09) 0%,
+			rgba(6, 9, 14, 0.16) 54%,
+			rgba(125, 211, 252, 0.04) 100%
 		);
 		--lg-scrollbar-thumb: rgba(255, 255, 255, 0.22);
 		--lg-scrollbar-thumb-hover: rgba(255, 255, 255, 0.4);
 
 		--lg-chrome-bg: linear-gradient(
 			160deg,
-			rgba(255, 255, 255, 0.12) 0%,
-			rgba(6, 9, 14, 0.34) 54%,
-			rgba(125, 211, 252, 0.06) 100%
+			rgba(255, 255, 255, 0.09) 0%,
+			rgba(6, 9, 14, 0.22) 54%,
+			rgba(125, 211, 252, 0.05) 100%
 		);
 		--lg-sidebar-bg: linear-gradient(
 			155deg,
-			rgba(255, 255, 255, 0.13) 0%,
-			rgba(6, 10, 13, 0.36) 52%,
-			rgba(27, 217, 106, 0.08) 100%
+			rgba(255, 255, 255, 0.1) 0%,
+			rgba(6, 9, 14, 0.24) 54%,
+			rgba(125, 211, 252, 0.05) 100%
+		);
+		--lg-sidebar-card-bg: linear-gradient(
+			145deg,
+			rgba(255, 255, 255, 0.1) 0%,
+			rgba(8, 11, 18, 0.24) 54%,
+			rgba(186, 230, 253, 0.05) 100%
 		);
 		--lg-sidebar-fade-bg: linear-gradient(to bottom, rgba(4, 6, 10, 0), rgba(4, 6, 10, 0.9) 82%);
 		--lg-sidebar-upgrade-bg: linear-gradient(
@@ -889,12 +922,7 @@ html[data-ui-theme='liquid-glass'] {
 			rgba(8, 11, 18, 0.3) 54%,
 			rgba(186, 230, 253, 0.07) 100%
 		);
-		--lg-card-optical-hover-bg: linear-gradient(
-			145deg,
-			rgba(255, 255, 255, 0.2) 0%,
-			rgba(12, 16, 26, 0.34) 54%,
-			rgba(186, 230, 253, 0.12) 100%
-		);
+		--lg-card-pointer-sheen: rgba(255, 255, 255, 0.14);
 		--lg-card-text-shadow: 0 1px 2px rgba(0, 0, 0, 0.64);
 		--lg-card-meta-text-shadow: 0 1px 2px rgba(0, 0, 0, 0.54);
 		--lg-table-shell-bg: linear-gradient(
@@ -1039,30 +1067,36 @@ html[data-ui-theme='liquid-glass'] {
 		--lg-wallpaper-content-cushion: transparent;
 		--lg-wallpaper-chrome-bg: linear-gradient(
 			160deg,
-			rgba(245, 240, 220, 0.13) 0%,
-			rgba(245, 240, 220, 0.03) 54%,
-			rgba(245, 240, 220, 0.07) 100%
+			rgba(245, 240, 220, 0.09) 0%,
+			rgba(22, 25, 19, 0.14) 54%,
+			rgba(245, 240, 220, 0.04) 100%
 		);
 		--lg-wallpaper-sidebar-bg: linear-gradient(
 			155deg,
-			rgba(245, 240, 220, 0.14) 0%,
-			rgba(245, 240, 220, 0.03) 52%,
-			rgba(77, 146, 39, 0.07) 100%
+			rgba(245, 240, 220, 0.1) 0%,
+			rgba(22, 25, 19, 0.16) 54%,
+			rgba(245, 240, 220, 0.04) 100%
 		);
 		--lg-scrollbar-thumb: rgba(245, 240, 220, 0.24);
 		--lg-scrollbar-thumb-hover: rgba(245, 240, 220, 0.42);
 
 		--lg-chrome-bg: linear-gradient(
 			160deg,
-			rgba(245, 240, 220, 0.13) 0%,
-			rgba(24, 27, 21, 0.32) 54%,
-			rgba(245, 240, 220, 0.06) 100%
+			rgba(245, 240, 220, 0.1) 0%,
+			rgba(22, 25, 19, 0.22) 54%,
+			rgba(245, 240, 220, 0.05) 100%
 		);
 		--lg-sidebar-bg: linear-gradient(
 			155deg,
-			rgba(245, 240, 220, 0.14) 0%,
-			rgba(22, 26, 20, 0.32) 52%,
-			rgba(77, 146, 39, 0.1) 100%
+			rgba(245, 240, 220, 0.11) 0%,
+			rgba(22, 25, 19, 0.24) 54%,
+			rgba(245, 240, 220, 0.05) 100%
+		);
+		--lg-sidebar-card-bg: linear-gradient(
+			145deg,
+			rgba(245, 240, 220, 0.11) 0%,
+			rgba(22, 25, 19, 0.22) 54%,
+			rgba(245, 240, 220, 0.05) 100%
 		);
 		--lg-sidebar-fade-bg: linear-gradient(
 			to bottom,
@@ -1115,12 +1149,12 @@ html[data-ui-theme='liquid-glass'] {
 			rgba(22, 25, 19, 0.28) 54%,
 			rgba(245, 240, 220, 0.07) 100%
 		);
-		--lg-card-optical-hover-bg: linear-gradient(
-			145deg,
-			rgba(245, 240, 220, 0.21) 0%,
-			rgba(28, 32, 24, 0.34) 54%,
-			rgba(245, 240, 220, 0.12) 100%
+		--lg-card-hover-glint: radial-gradient(
+			115% 65% at 16% 0%,
+			rgba(245, 240, 220, 0.14) 0%,
+			transparent 54%
 		);
+		--lg-card-pointer-sheen: rgba(245, 240, 220, 0.15);
 		--lg-card-text-shadow: 0 1px 2px rgba(0, 0, 0, 0.58);
 		--lg-card-meta-text-shadow: 0 1px 2px rgba(0, 0, 0, 0.48);
 		--lg-table-shell-bg: linear-gradient(
@@ -1264,6 +1298,7 @@ html[data-ui-theme='liquid-glass'] {
 		--lg-content-canvas-bg: var(--lg-wallpaper-content-cushion);
 		--lg-chrome-bg: var(--lg-wallpaper-chrome-bg);
 		--lg-sidebar-bg: var(--lg-wallpaper-sidebar-bg);
+		--lg-sidebar-fade-bg: var(--lg-wallpaper-sidebar-fade-bg);
 		--lg-backdrop: var(--lg-wallpaper-backdrop);
 		--lg-sticky-bar-bg: transparent;
 	}
@@ -1274,11 +1309,20 @@ html[data-ui-theme='liquid-glass'] {
 
 	.app-contents {
 		background: var(--lg-content-canvas-bg);
+		border-radius: 0;
+		border-top-left-radius: 0;
+		border-top-right-radius: 0;
 
 		&::before {
-			border-color: var(--lg-border);
-			box-shadow: inset 1px 1px 0 var(--lg-sheen-color);
+			border-radius: 0;
+			border: none;
+			box-shadow: none;
 		}
+	}
+
+	.loading-indicator-container,
+	#background-teleport-target {
+		border-radius: 0;
 	}
 
 	* {
@@ -1316,7 +1360,7 @@ html[data-ui-theme='liquid-glass'] {
 	}
 
 	.app-viewport {
-		border-top-left-radius: var(--radius-xl);
+		border-radius: 0;
 		scrollbar-width: auto !important;
 		scrollbar-color: auto !important;
 
@@ -1400,8 +1444,15 @@ html[data-ui-theme='liquid-glass'] {
 		background: var(--lg-chrome-bg);
 		backdrop-filter: var(--lg-backdrop);
 		-webkit-backdrop-filter: var(--lg-backdrop);
-		border-bottom: none;
-		box-shadow: inset 0 1px 0 var(--lg-sheen-color);
+		border-bottom: 1px solid var(--lg-border-subtle);
+		box-shadow:
+			inset 0 1px 0 var(--lg-sheen-color),
+			inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+		text-shadow: var(--lg-chrome-text-shadow);
+
+		svg {
+			filter: var(--lg-chrome-icon-shadow);
+		}
 
 		.border-surface-5.rounded-xl {
 			background: var(--lg-capsule-bg);
@@ -1455,12 +1506,17 @@ html[data-ui-theme='liquid-glass'] {
 	}
 
 	section[data-tauri-drag-region-exclude] {
-		background: var(--lg-chrome-bg);
-		backdrop-filter: var(--lg-backdrop);
-		-webkit-backdrop-filter: var(--lg-backdrop);
+		border-radius: 0;
+		background: transparent;
+		backdrop-filter: none;
+		-webkit-backdrop-filter: none;
 		border-bottom: none;
-		border-left: 1px solid var(--lg-border-subtle);
-		box-shadow: inset 0 1px 0 var(--lg-sheen-color);
+		border-left: none;
+		box-shadow: none;
+
+		svg {
+			filter: var(--lg-chrome-icon-shadow);
+		}
 	}
 
 	.app-grid-navbar {
@@ -1468,8 +1524,15 @@ html[data-ui-theme='liquid-glass'] {
 		background: transparent;
 		backdrop-filter: none;
 		-webkit-backdrop-filter: none;
-		border-right: none;
-		box-shadow: inset 1px 0 0 var(--lg-sheen-color);
+		border-right: 1px solid var(--lg-border-subtle);
+		box-shadow:
+			inset 1px 0 0 var(--lg-sheen-color),
+			inset -1px 0 0 rgba(255, 255, 255, 0.06);
+
+		.nav-button svg,
+		[data-button] svg {
+			filter: var(--lg-chrome-icon-shadow);
+		}
 
 		&::before {
 			content: '';
@@ -1550,7 +1613,7 @@ html[data-ui-theme='liquid-glass'] {
 
 			&.router-link-active svg,
 			&.subpage-active svg {
-				filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.22));
+				filter: var(--lg-chrome-icon-shadow);
 			}
 
 			&:hover:not(.disabled):not(.router-link-active) {
@@ -1595,13 +1658,15 @@ html[data-ui-theme='liquid-glass'] {
 	}
 
 	.app-sidebar {
+		margin-top: 0;
+		height: 100%;
 		background: var(--lg-sidebar-bg);
 		backdrop-filter: var(--lg-backdrop);
 		-webkit-backdrop-filter: var(--lg-backdrop);
+		border-left: 1px solid var(--lg-border-subtle);
 		border-left-color: var(--lg-border-subtle);
-		box-shadow:
-			inset 1px 0 0 var(--lg-sheen-color),
-			inset 0 1px 0 var(--lg-sheen-color);
+		box-shadow: inset 1px 0 0 var(--lg-sheen-color);
+		text-shadow: var(--lg-chrome-text-shadow);
 		--brand-gradient-border: var(--lg-border-subtle);
 		--brand-gradient-fade-out-color: var(--lg-sidebar-fade-bg);
 		--color-button-bg: var(--lg-button-surface-color);
@@ -1609,13 +1674,16 @@ html[data-ui-theme='liquid-glass'] {
 		--color-divider: var(--lg-border-subtle);
 		--color-divider-dark: var(--lg-border-subtle);
 
+		&::before {
+			box-shadow: none;
+		}
+
 		&::after {
-			content: '';
-			position: absolute;
-			inset: 0;
-			z-index: 0;
-			pointer-events: none;
-			background: radial-gradient(110% 55% at 15% 0%, var(--lg-sheen-color) 0%, transparent 56%);
+			display: none;
+		}
+
+		svg {
+			filter: var(--lg-chrome-icon-shadow);
 		}
 
 		> :not(.absolute) {
@@ -1641,7 +1709,7 @@ html[data-ui-theme='liquid-glass'] {
 		}
 
 		.bg-button-bg.rounded-xl {
-			background: var(--lg-card-bg);
+			background: var(--lg-sidebar-card-bg);
 			border-color: var(--lg-border);
 			box-shadow: var(--lg-rim-shadow-card);
 
@@ -1680,7 +1748,7 @@ html[data-ui-theme='liquid-glass'] {
 		}
 
 		.rounded-2xl:has(> button.rounded-t-2xl.bg-button-bg) {
-			background: var(--lg-card-bg);
+			background: var(--lg-sidebar-card-bg);
 			border: 1px solid var(--lg-border);
 			box-shadow: var(--lg-rim-shadow-card);
 
@@ -1740,7 +1808,7 @@ html[data-ui-theme='liquid-glass'] {
 			width: 100%;
 			padding: 0.75rem;
 			border-radius: 1rem;
-			background: var(--lg-card-bg);
+			background: var(--lg-sidebar-card-bg);
 			border: 1px solid var(--lg-border);
 			box-shadow: var(--lg-rim-shadow-card);
 			transition:
@@ -1756,13 +1824,13 @@ html[data-ui-theme='liquid-glass'] {
 			&:hover,
 			&:focus-visible {
 				filter: none;
-				background: var(--lg-hover-sheen), var(--lg-card-hover-bg);
+				background: var(--lg-card-hover-glint), var(--lg-sidebar-card-bg);
 				border-color: var(--lg-border-strong);
 				box-shadow: var(--lg-rim-shadow-card-hover);
 			}
 
 			&[data-lg-hover='true']:hover {
-				background: var(--lg-pointer-sheen-layer), var(--lg-card-hover-bg);
+				background: var(--lg-card-pointer-sheen-layer), var(--lg-sidebar-card-bg);
 			}
 
 			&:active {
@@ -1820,6 +1888,11 @@ html[data-ui-theme='liquid-glass'] {
 			background: var(--surface-1);
 			backdrop-filter: none;
 			-webkit-backdrop-filter: none;
+			text-shadow: none;
+
+			svg {
+				filter: none;
+			}
 		}
 	}
 
@@ -2022,19 +2095,18 @@ html[data-ui-theme='liquid-glass'] {
 		&:not(.skin-button--disabled):focus-within,
 		&.skin-button--with-actions:hover,
 		&.skin-button--with-actions:focus-within {
+			filter: none !important;
 			border-color: var(--lg-border-strong);
 			box-shadow: var(--lg-rim-shadow-card-hover);
-			transform: translateY(-1.5px);
+			transform: translateY(-2px);
 
 			&::before {
-				background: var(--lg-hover-sheen), var(--lg-skin-card-hover-bg);
-				backdrop-filter: var(--lg-backdrop-card-hover);
-				-webkit-backdrop-filter: var(--lg-backdrop-card-hover);
+				background: var(--lg-card-hover-glint), var(--lg-skin-card-bg);
 			}
 		}
 
 		&[data-lg-hover='true']:not(.skin-button--disabled):hover::before {
-			background: var(--lg-pointer-sheen-layer), var(--lg-skin-card-hover-bg);
+			background: var(--lg-card-pointer-sheen-layer), var(--lg-skin-card-bg);
 		}
 
 		&:not(.skin-button--disabled):active {
@@ -2086,6 +2158,16 @@ html[data-ui-theme='liquid-glass'] {
 		}
 	}
 
+	.smart-clickable .smart-clickable\:highlight-on-hover,
+	.smart-clickable:hover .smart-clickable\:highlight-on-hover,
+	.smart-clickable:focus-within .smart-clickable\:highlight-on-hover {
+		filter: none !important;
+	}
+
+	.smart-clickable:has(> .project-card-container) .project-card__icon.ease-brightness {
+		opacity: 1 !important;
+	}
+
 	.smart-clickable:has(> .project-card-container) {
 		> :first-child {
 			border-radius: 1rem;
@@ -2104,14 +2186,13 @@ html[data-ui-theme='liquid-glass'] {
 			+ .project-card-container
 			> div.border-surface-4.bg-surface-3.rounded-2xl,
 		> .project-card-container > div.border-surface-4.bg-surface-3.rounded-2xl:hover {
+			filter: none !important;
 			border-color: var(--lg-border-strong);
 			box-shadow: var(--lg-rim-shadow-card-hover);
-			transform: translateY(-1.5px);
+			transform: translateY(-2px);
 
 			&::before {
-				background: var(--lg-hover-sheen), var(--lg-card-optical-hover-bg);
-				backdrop-filter: var(--lg-backdrop-card-hover);
-				-webkit-backdrop-filter: var(--lg-backdrop-card-hover);
+				background: var(--lg-card-hover-glint), var(--lg-card-optical-bg);
 			}
 
 			&::after {
@@ -2124,7 +2205,7 @@ html[data-ui-theme='liquid-glass'] {
 			> div.border-surface-4.bg-surface-3.rounded-2xl[data-lg-hover='true']::before,
 		> .project-card-container
 			> div.border-surface-4.bg-surface-3.rounded-2xl[data-lg-hover='true']:hover::before {
-			background: var(--lg-pointer-sheen-layer), var(--lg-card-optical-hover-bg);
+			background: var(--lg-card-pointer-sheen-layer), var(--lg-card-optical-bg);
 		}
 
 		&:has(> :first-child:active)
@@ -2153,14 +2234,13 @@ html[data-ui-theme='liquid-glass'] {
 			}
 
 			&:hover {
+				filter: none !important;
 				border-color: var(--lg-border-strong);
 				box-shadow: var(--lg-rim-shadow-card-hover);
-				transform: translateY(-1.5px);
+				transform: translateY(-2px);
 
 				&::before {
-					background: var(--lg-hover-sheen), var(--lg-card-optical-hover-bg);
-					backdrop-filter: var(--lg-backdrop-card-hover);
-					-webkit-backdrop-filter: var(--lg-backdrop-card-hover);
+					background: var(--lg-card-hover-glint), var(--lg-card-optical-bg);
 				}
 
 				&::after {
@@ -2169,7 +2249,7 @@ html[data-ui-theme='liquid-glass'] {
 			}
 
 			&[data-lg-hover='true']:hover::before {
-				background: var(--lg-pointer-sheen-layer), var(--lg-card-optical-hover-bg);
+				background: var(--lg-card-pointer-sheen-layer), var(--lg-card-optical-bg);
 			}
 
 			> .border-surface-4:first-child {
@@ -2357,12 +2437,10 @@ html[data-ui-theme='liquid-glass'] {
 			filter: none !important;
 			border-color: var(--lg-border-strong);
 			box-shadow: var(--lg-rim-shadow-card-hover);
-			transform: translateY(-1.5px);
+			transform: translateY(-2px);
 
 			&::before {
-				background: var(--lg-hover-sheen), var(--lg-card-optical-hover-bg);
-				backdrop-filter: var(--lg-backdrop-card-hover);
-				-webkit-backdrop-filter: var(--lg-backdrop-card-hover);
+				background: var(--lg-card-hover-glint), var(--lg-card-optical-bg);
 			}
 
 			&::after {
@@ -2371,7 +2449,7 @@ html[data-ui-theme='liquid-glass'] {
 		}
 
 		&:hover > .clickable-card.rounded-\[20px\][data-lg-hover='true']::before {
-			background: var(--lg-pointer-sheen-layer), var(--lg-card-optical-hover-bg);
+			background: var(--lg-card-pointer-sheen-layer), var(--lg-card-optical-bg);
 		}
 
 		&:has(> :first-child:active) > .clickable-card.rounded-\[20px\] {
@@ -2396,12 +2474,10 @@ html[data-ui-theme='liquid-glass'] {
 			filter: none !important;
 			border-color: var(--lg-border-strong);
 			box-shadow: var(--lg-rim-shadow-card-hover);
-			transform: translateY(-1.5px);
+			transform: translateY(-2px);
 
 			&::before {
-				background: var(--lg-hover-sheen), var(--lg-card-optical-hover-bg);
-				backdrop-filter: var(--lg-backdrop-card-hover);
-				-webkit-backdrop-filter: var(--lg-backdrop-card-hover);
+				background: var(--lg-card-hover-glint), var(--lg-card-optical-bg);
 			}
 
 			&::after {
@@ -2410,7 +2486,7 @@ html[data-ui-theme='liquid-glass'] {
 		}
 
 		&[data-lg-hover='true']:hover::before {
-			background: var(--lg-pointer-sheen-layer), var(--lg-card-optical-hover-bg);
+			background: var(--lg-card-pointer-sheen-layer), var(--lg-card-optical-bg);
 		}
 	}
 
@@ -2433,15 +2509,13 @@ html[data-ui-theme='liquid-glass'] {
 
 		&:hover:not([aria-disabled='true']),
 		&:focus-visible:not([aria-disabled='true']) {
-			filter: none;
+			filter: none !important;
 			border-color: var(--lg-border-strong);
 			box-shadow: var(--lg-rim-shadow-card-hover);
-			transform: translateY(-1.5px);
+			transform: translateY(-2px);
 
 			&::before {
-				background: var(--lg-hover-sheen), var(--lg-card-optical-hover-bg);
-				backdrop-filter: var(--lg-backdrop-card-hover);
-				-webkit-backdrop-filter: var(--lg-backdrop-card-hover);
+				background: var(--lg-card-hover-glint), var(--lg-card-optical-bg);
 			}
 
 			&::after {
@@ -2450,7 +2524,7 @@ html[data-ui-theme='liquid-glass'] {
 		}
 
 		&[data-lg-hover='true']:not([aria-disabled='true']):hover::before {
-			background: var(--lg-pointer-sheen-layer), var(--lg-card-optical-hover-bg);
+			background: var(--lg-card-pointer-sheen-layer), var(--lg-card-optical-bg);
 		}
 
 		&:active:not([aria-disabled='true']) {
@@ -2480,15 +2554,13 @@ html[data-ui-theme='liquid-glass'] {
 
 		&:hover:not(:disabled),
 		&:focus-visible:not(:disabled) {
-			filter: none;
+			filter: none !important;
 			border-color: var(--lg-border-strong);
 			box-shadow: var(--lg-rim-shadow-card-hover);
-			transform: translateY(-1.5px);
+			transform: translateY(-2px);
 
 			&::before {
-				background: var(--lg-hover-sheen), var(--lg-card-optical-hover-bg);
-				backdrop-filter: var(--lg-backdrop-card-hover);
-				-webkit-backdrop-filter: var(--lg-backdrop-card-hover);
+				background: var(--lg-card-hover-glint), var(--lg-card-optical-bg);
 			}
 
 			&::after {
@@ -2517,8 +2589,8 @@ html[data-ui-theme='liquid-glass'] {
 
 		&:hover:not(:disabled),
 		&:focus-visible:not(:disabled) {
-			filter: none;
-			background: var(--lg-hover-sheen), var(--lg-card-optical-hover-bg);
+			filter: none !important;
+			background: var(--lg-card-hover-glint), var(--lg-card-optical-bg);
 			border-color: var(--lg-border-strong);
 			box-shadow: var(--lg-rim-shadow-card-hover);
 		}
@@ -3649,6 +3721,9 @@ html[data-ui-theme='liquid-glass'] {
 			> .project-card-container
 			> div.border-surface-4.bg-surface-3.rounded-2xl,
 		.project-card-container > div.border-surface-4.bg-surface-3.rounded-2xl,
+		.app-viewport
+			.smart-clickable:has(> .clickable-card.rounded-\[20px\]):hover
+			> .clickable-card.rounded-\[20px\],
 		.app-viewport .clickable-card.rounded-\[20px\],
 		.skin-button,
 		[data-library-instance-card],

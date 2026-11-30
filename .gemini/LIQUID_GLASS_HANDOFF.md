@@ -188,3 +188,24 @@
 - Added scoped `*` scrollbar overrides inside `html[data-ui-theme='liquid-glass']` (`scrollbar-width: auto !important; scrollbar-color: auto !important;`, transparent tracks and subtle translucent thumbs across all scrollable areas, while retaining `8px` margin-block on `.app-viewport` and `7px` on modal/dropdown scrollbars).
 - Replaced `.sticky.top-0.z-20.bg-surface-1` wallpaper/fallback specificity overrides with `--lg-sticky-bar-bg` and added `[data-has-wallpaper='true']` variants plus `--lg-wallpaper-scrim: var(--lg-fallback-content-bg); --lg-wallpaper-content-cushion: var(--lg-fallback-content-bg);` under `@media (prefers-reduced-transparency: reduce)` and `@media (prefers-contrast: more)`.
 - Re-verified `npx --yes pnpm@12.11.2 prepr:frontend:app` (**PASS**, `Tasks: 11 successful, 11 total`, `28.365s`, exit `0`) and `npx --yes pnpm@12.11.2 exec turbo run build --filter=@modrinth/app-frontend` (**PASS**, `Tasks: 3 successful, 3 total`, built in `12.02s`, total `13.519s`, exit `0`).
+
+---
+
+## Final Visual-Precision Polish Pass (`polish(liquid-glass)` after `eafff31e2`)
+
+### Polish Adjustments Applied (`apps/app-frontend/src/assets/stylesheets/liquid-glass.scss` Only)
+1. **POLISH 1 — Square 90° Main Content Viewport Corners:**
+   - Removed curved `border-radius` / `border-top-left-radius` on `.app-contents`, `.app-contents::before` (`border-radius: 0; border: none; box-shadow: none;`), `.app-viewport`, `.loading-indicator-container`, and `#background-teleport-target` inside `html[data-ui-theme='liquid-glass']` so top corners sit 100% square and flush against the top bar, left navigation rail, and right sidebar.
+   - Removed `section[data-tauri-drag-region-exclude]`'s `rounded-bl-2xl` curve and overlapping backdrop blur over `.app-title-bar`, and set `.app-sidebar` `margin-top: 0; height: 100%;` with `&::before { box-shadow: none; }` for seamless square alignment.
+2. **POLISH 2 — True Crystal-Clear Card Hover (`ProjectCard`, Library & Content Cards):**
+   - Neutralized `SmartClickable`'s `.smart-clickable:highlight-on-hover` (`filter: brightness(...)` -> `filter: none !important` plus `filter: none !important` inside `@mixin lg-optical-card-surface`) and `.project-card__icon.ease-brightness` opacity dimming so Chromium never tears down child `::before` backdrop compositing on hover.
+   - Removed `--lg-backdrop-card-hover` and `--lg-card-optical-hover-bg` across all 4 modes and every card `:hover` / `:focus-visible` / `:focus-within` rule so `::before` retains its exact low-blur optical glass at rest and on hover; hover now elevates strictly via bright specular edge rims, `--lg-card-hover-glint` / `--lg-card-pointer-sheen-layer` (`--mx`, `--my`), and a `-2px` `cubic-bezier(0.22, 1, 0.36, 1)` lift at 60fps.
+3. **POLISH 3 — Unified Crystal-Clear Chrome Material & Wallpaper Readability:**
+   - Lowered `--lg-backdrop` and `--lg-wallpaper-backdrop` to `blur(5px)` (`saturate(205%)` in Dark/OLED/Retro, `saturate(195%)` in Light) with clearer translucent `--lg-chrome-bg`, `--lg-sidebar-bg`, and `--lg-sidebar-card-bg` fills matching the center cards, removed `.app-sidebar::after`'s milky top radial haze, made `--lg-wallpaper-sidebar-fade-bg: transparent` over wallpapers, restored `1px` specular divider seams along `.app-title-bar` and `.app-grid-navbar`, and added `--lg-chrome-text-shadow` + `--lg-chrome-icon-shadow` across topbar, left rail, and right sidebar (excluding `.ad-parent`).
+   - Preserved cycle-free `--lg-wallpaper-sidebar-fade-bg` fallback definition inside `@mixin lg-opaque-fallback-surfaces` and verified reduced-motion `transform: none !important` guards on all lifted card selectors.
+
+### Verification
+- `npx --yes pnpm@12.11.2 prepr:frontend:app`: **PASS** (`Tasks: 11 successful, 11 total`, `Time: 26.271s`, exit `0`).
+- `npx --yes pnpm@12.11.2 exec turbo run build --filter=@modrinth/app-frontend`: **PASS** (`Tasks: 3 successful, 3 total`, built in `10.41s`, `Time: 12.167s`, exit `0`).
+- `git diff --name-only eafff31e2`: confirmed only `apps/app-frontend/src/assets/stylesheets/liquid-glass.scss` was modified (zero changes in `Default` theme, `apps/frontend`, `packages/ui`, `apps/app`, `App.vue`, `nav-lens.vue`, `browse-page.vue`, or `lively-wallpaper.vue`).
+- Interactive visual verification inside `pnpm app:dev` on Windows Edge WebView2 remains for user inspection.
