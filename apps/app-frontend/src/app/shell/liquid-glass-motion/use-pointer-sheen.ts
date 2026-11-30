@@ -11,10 +11,27 @@ const INTERACTIVE_GLASS_SELECTOR = [
 	'[data-library-instance-card]',
 	'.skin-button',
 	'.project-card-container > div.border-surface-4.bg-surface-3.rounded-2xl',
+	'.app-viewport .clickable-card.rounded-\\[20px\\]',
 	'.app-sidebar button.rounded-xl.border-button-border.bg-button-bg',
 	'.app-sidebar a.group:has(> article > img.aspect-video)',
 	".app-viewport a[href='https://modrinth.com/hosting'].flex.items-center.gap-1",
 ].join(', ')
+
+function resolveGlassCandidate(target: Element): HTMLElement | null {
+	const direct = target.closest(INTERACTIVE_GLASS_SELECTOR)
+	if (direct instanceof HTMLElement) {
+		return direct
+	}
+
+	const smartCard = target.closest('.smart-clickable')
+	if (!(smartCard instanceof HTMLElement)) {
+		return null
+	}
+
+	return smartCard.querySelector<HTMLElement>(
+		':scope > .project-card-container > div.border-surface-4.bg-surface-3.rounded-2xl, :scope > .clickable-card.rounded-\\[20px\\]',
+	)
+}
 
 const DISABLED_GLASS_SELECTOR =
 	':disabled, [aria-disabled="true"], .disabled, .skin-button--disabled'
@@ -57,8 +74,8 @@ export function useLiquidGlassPointerSheen(enabled: Ref<boolean>): void {
 			return
 		}
 
-		const candidate = pendingTarget.closest(INTERACTIVE_GLASS_SELECTOR)
-		if (!(candidate instanceof HTMLElement) || candidate.matches(DISABLED_GLASS_SELECTOR)) {
+		const candidate = resolveGlassCandidate(pendingTarget)
+		if (!candidate || candidate.matches(DISABLED_GLASS_SELECTOR)) {
 			clearActiveElement()
 			return
 		}

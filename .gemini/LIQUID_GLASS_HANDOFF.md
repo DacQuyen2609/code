@@ -157,3 +157,27 @@
    - Select `anastasia.jpeg`, verify Settings preview & background render crisp JPEG over `http://127.0.0.1:<port>/...` (`200 OK`), click **Save**, close and reopen Settings (and restart app) to confirm the saved image wallpaper stays persisted cleanly.
    - Select `furina-bg.mp4` (or an HEVC `.mp4`/`.mkv`), verify `ffprobe`/probe logs and confirm either direct playback or automatic one-time `ffmpeg` optimization (`"Optimizing video for playback..."`) updating to a working H.264/AAC MP4.
    - Confirm switching into **Discover content** remains fast and smooth with zero regression.
+
+
+---
+
+## Visual-Craft Pass (`fix(liquid-glass)` after `70c3838bf`)
+
+### Root Causes Addressed & Implemented
+1. **Eliminated Square Corner Bleed & Dark Rectangular Viewport Scrollbars:**
+   - Removed `content-visibility: auto`, `contain: layout style`, and `contain-intrinsic-block-size` from `.project-card-container` in `apps/app-frontend/src/assets/stylesheets/liquid-glass.scss` (paint containment clipped child curved elevation shadows into 4 dark outer corner triangles).
+   - Aligned `.smart-clickable > :first-child` (`<a>`) border-radius (`1rem` for `ProjectCard`, `20px` for `.clickable-card.rounded-[20px]`), cleared hover `will-change: filter` / `brightness(...)`, and routed hover/focus/active states cleanly through `.smart-clickable` wrappers.
+   - Separated outer viewport hairline junctions (`.app-title-bar` `border-bottom: none`, `.app-grid-navbar` `border-right: none`), removed `inset 0 0 18px rgba(0, 0, 0, 0.08)` vignette from `.app-contents::before`, and added `border-top-left-radius: var(--radius-xl)` on `.app-viewport`.
+   - Overrode inherited `defaults.scss` `scrollbar-width: thin` / `scrollbar-color` inside `html.liquid-glass` with transparent tracks (`margin-block: 8px`) and floating translucent glass thumbs on `.app-viewport`, modal/dropdown scrollbars, and `.os-theme-dark` / `.os-theme-light`.
+2. **Unified Inner Viewport Luminance With Outer Chrome Over Lively Wallpapers:**
+   - Set `--lg-wallpaper-scrim: transparent` and `--lg-wallpaper-content-cushion: transparent` across Dark, Light, OLED, and Retro Liquid Glass modes, and matched `--lg-wallpaper-chrome-bg`, `--lg-wallpaper-sidebar-bg`, and `--lg-wallpaper-backdrop` (`[data-has-wallpaper='true']`) so topbar/left rail match the center canvas brightness.
+   - Made Discover's `.app-viewport .sticky.top-0.z-20.bg-surface-1` header bar transparent over active Lively Wallpapers (restored in opaque fallback mode).
+3. **Curved Optical Liquid Glass Cards & Pointer Sheen:**
+   - Added `@mixin lg-optical-card-surface` separating `::before` backdrop optical glass (`blur(5px) saturate(...)`, upgrading on hover/focus under `[data-lg-refraction='on']` to `url(#lg-refract-panel)` inside strict `clip-path: inset(0 round <radius>)`) from masked `1px` chromatic bezel `::after` (`--lg-card-edge-rim`), tight negative-spread curved shadows (`--lg-rim-shadow-card*`), subtle `-1.5px` hover lift, and crisp `--lg-card-text-shadow` / `--lg-card-meta-text-shadow` across all 4 color modes.
+   - Upgraded `ProjectCard`, `[data-library-instance-card]` (supporting both `rounded-xl` and `rounded-[20px]` radii), `.app-viewport .clickable-card.rounded-[20px]`, `.skin-button` (preserving skin gradient `::after`), `.lively-wallpaper-card`, and `.app-viewport .card-shadow.bg-bg-raised.rounded-xl`, plus `clip-path` safeguards on `nav.rounded-full.bg-bg-raised::before` and `[role='menu'].fixed:not(.overflow-y-auto)::before` and reduced-motion `transform: none !important` card guards.
+   - Extended `apps/app-frontend/src/app/shell/liquid-glass-motion/use-pointer-sheen.ts` with `resolveGlassCandidate()` and `.app-viewport .clickable-card.rounded-[20px]` so pointer-tracking `--mx`/`--my` sheen activates over `SmartClickable` cards while prioritizing nested `[data-button]` controls.
+
+### Verification
+- `npx --yes pnpm@12.11.2 prepr:frontend:app`: **PASS** (`Tasks: 11 successful, 11 total`, `31.625s`, exit `0`).
+- `npx --yes pnpm@12.11.2 exec turbo run build --filter=@modrinth/app-frontend`: **PASS** (`Tasks: 3 successful, 3 total`, `vue-tsc --noEmit && vite build`, `4336 modules transformed`, built in `12.28s`, total `15.008s`, exit `0`).
+- Interactive runtime verification in `pnpm app:dev` on Windows WebView2 remains for visual inspection across Dark/Light/OLED/Retro + Lively image/video wallpapers.
