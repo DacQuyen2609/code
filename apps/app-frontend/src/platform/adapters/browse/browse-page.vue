@@ -44,7 +44,16 @@ import {
 } from '@modrinth/ui'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import type { Ref } from 'vue'
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import {
+	computed,
+	onActivated,
+	onBeforeUnmount,
+	onDeactivated,
+	onMounted,
+	ref,
+	shallowRef,
+	watch,
+} from 'vue'
 import type { LocationQuery } from 'vue-router'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -58,7 +67,6 @@ import {
 } from '@/helpers/instance'
 import { get_loader_versions as getLoaderManifest } from '@/helpers/metadata'
 import { get as getSettings, set as setSettings } from '@/helpers/settings.ts'
-import { get_categories, get_game_versions, get_loaders } from '@/helpers/tags'
 import { get_instance_worlds } from '@/helpers/worlds'
 import {
 	instanceDetailQueryOptions,
@@ -71,7 +79,12 @@ import { type BreadcrumbDefinition, injectBreadcrumbManager } from '@/shared/bre
 import { useCachedServerIcon } from '@/shared/composables/use-cached-server-icon'
 
 import { provideServerInstallContent, useServerInstallContent } from './server-install-content'
+import { getCachedBrowseTags, hasCachedBrowseTags, preloadBrowseTags } from './tags-cache'
 import { useAppServerBrowse } from './use-app-server-browse'
+
+defineOptions({
+	name: 'BrowsePage',
+})
 
 const { handleError } = injectNotificationManager()
 const { formatMessage } = useVIntl()
@@ -265,18 +278,19 @@ function syncBreadcrumbs() {
 
 watch(displayedBrowseRoute, syncBreadcrumbs, { immediate: true, flush: 'sync' })
 
-debugLog('fetching tags (categories, loaders, gameVersions)')
-const [categories, loaders, availableGameVersions] = await Promise.all([
-	get_categories()
-		.catch(handleError)
-		.then(ref<Labrinth.Tags.v2.Category[]>),
-	get_loaders()
-		.catch(handleError)
-		.then(ref<Labrinth.Tags.v2.Loader[]>),
-	get_game_versions()
-		.catch(handleError)
-		.then(ref<Labrinth.Tags.v2.GameVersion[]>),
-])
+const initialTags = getCachedBrowseTags()
+const categories = ref<Labrinth.Tags.v2.Category[]>(initialTags.categories)
+const loaders = ref<Labrinth.Tags.v2.Loader[]>(initialTags.loaders)
+const availableGameVersions = ref<Labrinth.Tags.v2.GameVersion[]>(initialTags.gameVersions)
+
+if (!hasCachedBrowseTags()) {
+	debugLog('warming tags (categories, loaders, gameVersions)')
+	void preloadBrowseTags(handleError).then((loadedTags) => {
+		categories.value = loadedTags.categories
+		loaders.value = loadedTags.loaders
+		availableGameVersions.value = loadedTags.gameVersions
+	})
+}
 
 const tags: Ref<Tags> = computed(() => ({
 	gameVersions: availableGameVersions.value ?? [],
@@ -318,7 +332,7 @@ watch(
 
 watchServerContextChanges()
 
-await initInstanceContext()
+void initInstanceContext()
 
 async function refreshInstalledProjectIds() {
 	if (!route.query.i) {
@@ -327,7 +341,7 @@ async function refreshInstalledProjectIds() {
 				networkMode: 'always' as const,
 				queryKey: [...instanceKeys.all, 'installed-project-ids'],
 				queryFn: listInstances,
-				staleTime: 0,
+				staleTime: 30_000,
 			})
 			.catch(handleError)
 		if (!instances) return
@@ -575,7 +589,41 @@ const handleOnline = () => {
 window.addEventListener('offline', handleOffline)
 window.addEventListener('online', handleOnline)
 
+const sidebarReady = ref(false)
+let sidebarRaf1 = 0
+let sidebarRaf2 = 0
+
+function cancelSidebarReady() {
+	if (sidebarRaf1) {
+		window.cancelAnimationFrame(sidebarRaf1)
+		sidebarRaf1 = 0
+	}
+	if (sidebarRaf2) {
+		window.cancelAnimationFrame(sidebarRaf2)
+		sidebarRaf2 = 0
+	}
+}
+
+function scheduleSidebarReady() {
+	cancelSidebarReady()
+	if (sidebarReady.value || !browseRouteActive.value) return
+	sidebarRaf1 = window.requestAnimationFrame(() => {
+		sidebarRaf1 = 0
+		sidebarRaf2 = window.requestAnimationFrame(() => {
+			sidebarRaf2 = 0
+			if (browseRouteActive.value) {
+				sidebarReady.value = true
+			}
+		})
+	})
+}
+
+onMounted(() => {
+	scheduleSidebarReady()
+})
+
 onBeforeUnmount(() => {
+	cancelSidebarReady()
 	window.removeEventListener('offline', handleOffline)
 	window.removeEventListener('online', handleOnline)
 })
@@ -716,23 +764,54 @@ watch(
 	{ immediate: true },
 )
 
+let lastBrowseInstanceId =
+	typeof route.query.i === 'string' && route.query.i ? route.query.i : undefined
+
+async function syncInstanceQueryContext(nextInstanceId: string | undefined) {
+	if (nextInstanceId === lastBrowseInstanceId) return
+	lastBrowseInstanceId = nextInstanceId
+	if (!nextInstanceId) {
+		resetInstanceContext()
+		return
+	}
+
+	installedProjectIds.value = null
+	hiddenInstanceProjectIdsInitialized.value = false
+	await Promise.all([instanceQuery.suspense().catch(handleError), refreshInstalledProjectIds()])
+	if (instance.value?.link?.project_id) {
+		await linkedInstanceProjectQuery.suspense().catch(handleError)
+	}
+}
+
 watch(
 	() => route.query.i,
-	async (nextInstanceId, previousInstanceId) => {
-		if (!route.path.startsWith('/browse') || nextInstanceId === previousInstanceId) return
-		if (!nextInstanceId) {
-			resetInstanceContext()
-			return
-		}
-
-		installedProjectIds.value = null
-		hiddenInstanceProjectIdsInitialized.value = false
-		await Promise.all([instanceQuery.suspense().catch(handleError), refreshInstalledProjectIds()])
-		if (instance.value?.link?.project_id) {
-			await linkedInstanceProjectQuery.suspense().catch(handleError)
-		}
+	(nextInstanceId) => {
+		if (!route.path.startsWith('/browse')) return
+		const normalized =
+			typeof nextInstanceId === 'string' && nextInstanceId ? nextInstanceId : undefined
+		void syncInstanceQueryContext(normalized)
 	},
 )
+
+onActivated(() => {
+	displayedBrowseRoute.value = route
+	syncBreadcrumbs()
+	const nextType = route.params.projectType as ProjectType | undefined
+	if (nextType && nextType !== projectType.value) {
+		projectType.value = nextType
+	}
+	instanceHideInstalled.value = route.query.ai === 'true'
+	serverHideInstalled.value = route.query.shi === 'true'
+	const currentInstanceQuery =
+		typeof route.query.i === 'string' && route.query.i ? route.query.i : undefined
+	void syncInstanceQueryContext(currentInstanceQuery)
+	scheduleSidebarReady()
+})
+
+onDeactivated(() => {
+	cancelSidebarReady()
+	sidebarReady.value = false
+})
 
 const selectableProjectTypes = computed(() => {
 	let dataPacks = false,
@@ -1318,15 +1397,19 @@ watch(queuedServerInstallCount, (count) => {
 	}
 })
 
-if (instance.value?.game_version) {
-	const gv = instance.value.game_version
-	const alreadyHasGv = searchState.serverCurrentFilters.value.some(
-		(f) => f.type === 'server_game_version' && f.option === gv,
-	)
-	if (!alreadyHasGv) {
-		searchState.serverCurrentFilters.value.push({ type: 'server_game_version', option: gv })
-	}
-}
+watch(
+	() => instance.value?.game_version,
+	(gv) => {
+		if (!gv) return
+		const alreadyHasGv = searchState.serverCurrentFilters.value.some(
+			(f) => f.type === 'server_game_version' && f.option === gv,
+		)
+		if (!alreadyHasGv) {
+			searchState.serverCurrentFilters.value.push({ type: 'server_game_version', option: gv })
+		}
+	},
+	{ immediate: true },
+)
 
 const clientFilterPreselectedInstanceId = ref<string | null>(null)
 watch(
@@ -1499,7 +1582,7 @@ provideBrowseManager({
 			</template>
 		</BrowsePageLayout>
 		<CreationFlowModal
-			v-if="isServerContext && serverFlowFrom !== 'onboarding'"
+			v-if="browseRouteActive && isServerContext && serverFlowFrom !== 'onboarding'"
 			ref="serverSetupModalRef"
 			:type="serverFlowFrom === 'reset-server' ? 'reset-server' : 'server-onboarding'"
 			:available-loaders="['vanilla', 'fabric', 'neoforge', 'forge', 'quilt', 'paper', 'purpur']"
@@ -1511,7 +1594,7 @@ provideBrowseManager({
 			@browse-modpacks="() => {}"
 			@create="handleServerModpackFlowCreate"
 		/>
-		<Teleport v-if="browseRouteActive" to="#sidebar-teleport-target">
+		<Teleport v-if="browseRouteActive && sidebarReady" to="#sidebar-teleport-target">
 			<BrowseSidebar />
 		</Teleport>
 	</div>

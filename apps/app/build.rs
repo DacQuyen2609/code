@@ -511,6 +511,8 @@ fn main() {
                         "import_lively_wallpaper",
                         "resolve_lively_wallpaper",
                         "transcode_wallpaper_video",
+                        "cancel_wallpaper_transcode",
+                        "get_wallpaper_server_url",
                         "cleanup_lively_wallpapers",
                     ])
                     .default_permission(

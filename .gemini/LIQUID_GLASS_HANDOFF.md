@@ -2,8 +2,8 @@
 
 ## Current State
 - **Git Branch:** `ui-liquid-glass`
-- **Base Commit:** `26cff4cc8fc445a9f66589853c88e9fc1818cada`
-- **Phase:** Phase 6 + Bugfix Pass + HEVC Auto-Transcode / Discover Perf / Complete Liquid Glass Sweep — **Complete** (verified builds and checks).
+- **Base Commit:** `c0349eef6e32d2fdf68dbd16e59fbbc8368d953c`
+- **Phase:** Phase 6 + Bugfix Pass + HEVC Auto-Transcode / Discover Perf + Loopback Wallpaper Server & Discover Freeze Fix — **Complete** (verified builds and checks).
 - **Plan / Spec Artifact:** [`.gemini/LIQUID_GLASS_PLAN.md`](.gemini/LIQUID_GLASS_PLAN.md)
 
 ## Completed Tasks
@@ -58,10 +58,23 @@
   - Normalized `[data-button]` active press scaling (`--tw-scale-x: 1; --tw-scale-y: 1; scale: 0.96;`), removed muddy hover brightness filters, upgraded `.button-frame--outlined` into luminous neutral / brand-emerald (`+ Install`, overriding Tailwind `!shadow-[inset_0_0_0_1px_var(--color-brand)]`) / ruby-destructive (`Clear`) Liquid Glass pills with 4-mode Light/Retro contrast overrides.
   - Styled Topbar Back/Forward `< >` buttons (`!border-surface-4`), `No instances running` capsule action buttons, bottom-left rail `[data-button].button-frame--quiet`, Right Sidebar `Playing as` (`AccountsCard` `[data-button].!bg-button-bg`), `Getting started` (`OnboardingChecklist` accordion + step pills), `News` cards (`NewsArticleCard`), Lively Wallpaper Settings card & `@modrinth/ui` `Slider` track/fill/thumb, Discover Pagination pills & ellipsis button, `DropdownFilterBar` `.group/filter-menu-button.bg-surface-4` rows, and Hosting `Learn more ->` pill.
 
+## Completed Loopback Server & Discover Freeze Fix Pass (After `c0349eef6`)
+- **Bug 1 (P0 — `MEDIA_BLOCKED` on Image & Video Wallpapers via `wallpaper://` + False/Unicode-Fragile `ffmpeg` Loop):**
+  - Replaced the WebView2-blocked `wallpaper://` custom URI scheme (`handle_wallpaper_protocol` / `register_asynchronous_uri_scheme_protocol`) with an authenticated Rust loopback HTTP/1.1 media server bound strictly to `127.0.0.1:0` (`init_wallpaper_server`, `ensure_wallpaper_server_info`, `run_wallpaper_http_server`, `handle_http_connection` in `apps/app/src/api/wallpaper.rs` + `apps/app/src/main.rs`), gated by a 64-hex per-session random URL path token (`http://127.0.0.1:<port>/<token>/<safe-ascii-filename>`), serving `$APPDATA/wallpapers/` with canonical confinement, exact MIME types, `Accept-Ranges: bytes`, HTTP `206 Partial Content` streaming via `tokio::io::copy`, `HEAD`/`OPTIONS`/`416`, `Access-Control-Allow-Origin: *`, and `Cross-Origin-Resource-Policy: cross-origin`.
+  - Updated `apps/app/Cargo.toml` (`tokio` features `["fs", "io-util", "net", "process", "sync", "time"]`), `apps/app/tauri.conf.json` (`http://127.0.0.1:*` in `csp.img-src` and `csp.media-src`, removed `wallpaper:` / `wallpaper.localhost`, preserved `--enable-features=PlatformHEVCDecoderSupport`), `apps/app/build.rs`, and `apps/app-frontend/src/platform/wallpaper.ts` (added `getWallpaperServerUrl` and `cancelWallpaperTranscode`; removed `convertFileSrc` / `convertWallpaperFileSrc`).
+  - Enforced safe pure-ASCII filenames (`wallpaper-<millis>-<8hex>.<ext>`) for imports and transcoded outputs plus automatic one-time migration of legacy non-ASCII filenames in `resolve_lively_wallpaper`, and ran `ffprobe` (5s timeout) / `ffmpeg` (`-preset ultrafast -crf 22`, 90s timeout, `.current_dir(&canonical_dir)` + ASCII basenames, cancellable via `ACTIVE_TRANSCODE_CANCEL` watch channel).
+  - Updated `apps/app-frontend/src/composables/use-lively-wallpaper.ts`, `apps/app-frontend/src/app/shell/lively-wallpaper.vue`, and `apps/app-frontend/src/features/settings/display/lively-wallpaper-settings.vue` to remove early `http://wallpaper.localhost` URL seeding, sync migrated filenames in `hydrateWallpaper()`, cancel stale transcodes via `cancelTranscode()`, and trigger auto-transcode only when serving over `http://127.0.0.1:` AND (`needsTranscode` or `MEDIA_ERR_DECODE` `code === 3`) so image/H.264/URL errors never loop into `ffmpeg`.
+- **Bug 2 (P1 — ~500ms Stutter Switching to `Discover content`):**
+  - Created `apps/app-frontend/src/platform/adapters/browse/tags-cache.ts` (`getCachedBrowseTags`, `hasCachedBrowseTags`, `preloadBrowseTags`) deduplicating `get_categories`, `get_loaders`, and `get_game_versions` IPC calls.
+  - Refactored `apps/app-frontend/src/platform/adapters/browse/browse-page.vue`: added `defineOptions({ name: 'BrowsePage' })`, eliminated both top-level `<Suspense>` `await`s (`initInstanceContext()` runs non-blocking with `staleTime: 30_000` on `listInstances` and `watch`-driven `instance.game_version` filter updates), added `onMounted`/`onActivated`/`onDeactivated` + `syncInstanceQueryContext`, deferred `<BrowseSidebar />` `<Teleport>` mount by 2 `rAF` frames (`sidebarReady`), and gated `<CreationFlowModal>` on `browseRouteActive`.
+  - Updated `apps/app-frontend/src/App.vue` to wrap `<component :is="Component"></component>` in `<KeepAlive include="BrowsePage">` inside `<Suspense>` and idle-prewarm `preloadBrowseTags()` + the `/browse/:projectType` route chunk 600ms after `stateInitialized`.
+  - Added `contain: layout style;` to `.app-sidebar #sidebar-teleport-target` in `apps/app-frontend/src/assets/stylesheets/liquid-glass.scss` and confirmed zero `backdrop-filter`, SVG `url(#lg-refract-*)`, or `transition: all` rules apply to `ProjectCard` rows or filter checkboxes.
+
 ## Remaining Tasks
 - None (ready for user interactive verification in `pnpm app:dev`).
 
 ## Modified / Created Files
+- `apps/app/Cargo.toml`
 - `apps/app/build.rs`
 - `apps/app/capabilities/plugins.json`
 - `apps/app/src/api/ads.rs`
@@ -94,6 +107,8 @@
 - `apps/app-frontend/src/locales/en-US/index.json`
 - `apps/app-frontend/src/pages/Screenshots.vue`
 - `apps/app-frontend/src/pages/Skins.vue`
+- `apps/app-frontend/src/platform/adapters/browse/browse-page.vue`
+- `apps/app-frontend/src/platform/adapters/browse/tags-cache.ts`
 - `apps/app-frontend/src/platform/adapters/hosting/servers-page.vue`
 - `apps/app-frontend/src/platform/dialogs.ts`
 - `apps/app-frontend/src/platform/wallpaper.ts`
@@ -102,16 +117,14 @@
 - `.gemini/LIQUID_GLASS_HANDOFF.md`
 
 ## Verification Results (Post-Final-Edit)
-- `cargo check -p theseus_gui --features export-app-events` → **PASS** (`0` exit code, finished `dev` profile in `38.18s`, `0` errors/warnings).
-- `npx --yes pnpm@12.11.2 --filter @modrinth/app-frontend run intl:extract` → **PASS** (`0` exit code).
-- `npx --yes pnpm@12.11.2 prepr:frontend:app` → **PASS** (`0` exit code, `11 successful, 11 total`, `7 cached`, `Time: 28.368s`; `@modrinth/app-frontend:fix`: `0` ESLint errors, `12` pre-existing warnings in untouched files).
-- `npx --yes pnpm@12.11.2 exec turbo run build --filter=@modrinth/app-frontend` → **PASS** (`0` exit code, `3 successful, 3 total`, `0 cached`, `Time: 22.349s`; `vite v8.0.3` built in `10.23s`).
-- `sass.compile('apps/app-frontend/src/assets/stylesheets/liquid-glass.scss')` + selector/token audit → **PASS** (`CSS_BYTES: 150411`, `DEFS: 84 REFS: 84`, `UNUSED_DEFS: []`, `UNDEFINED_REFS: []`, `TRANSITION_ALL: []`, `UNSCOPED: 0`, `GLUED: 0`).
-- Scope & preservation guard (`git diff --name-only 26cff4cc8`) → `0` changes in `apps/frontend` or `packages/ui`; `show_window` / `ensure_window_visible_windows` in `apps/app/src/main.rs` + `App.vue` and `grid-template-rows: minmax(0, 1fr)` centering fix remain intact.
+- `npx --yes pnpm@12.11.2 prepr:frontend:app` → **PASS** (`0` exit code, `11 successful, 11 total`, `7 cached`, `Time: 27.375s`; `@modrinth/app-frontend:fix`: `0` ESLint errors, `12` pre-existing warnings in unrelated files).
+- `npx --yes pnpm@12.11.2 exec turbo run build --filter=@modrinth/app-frontend` → **PASS** (`0` exit code, `3 successful, 3 total`, `0 cached`, `Time: 28.757s`; `vite v8.0.3` built in `11.65s`).
+- `cargo check -p theseus_gui --features export-app-events` → **PASS** (`0` exit code, finished `dev` profile in `11.89s`, `0` errors/warnings).
+- `sass.compile('apps/app-frontend/src/assets/stylesheets/liquid-glass.scss')` + selector/token audit → **PASS** (`CSS_BYTES: 150511`, `UNSCOPED: 0 []`, `GLUED: 0 []`, `UNUSED_DEFS: []`, `UNDEFINED_REFS: []`, `TRANSITION_ALL: []`).
+- Scope & preservation guard (`git diff --name-only c0349eef6`) → `0` changes in `apps/frontend` or `packages/ui`; `show_window` / `ensure_window_visible_windows` in `apps/app/src/main.rs` + `App.vue` and `grid-template-rows: minmax(0, 1fr)` remain intact.
 
 ## Next Step (Interactive Verification)
 1. Run `pnpm app:dev` (with `.env` in `packages/app-lib/` and `JAVA_HOME` set) on Windows to verify interactively:
-   - Select `.mp4`/`.mov`/`.mkv`/`.webm` including HEVC/H.265 (e.g., `furina-bg.mp4`) in **Settings → Appearance → Lively Wallpaper**; confirm inline `"Optimizing HEVC video for playback..."` shows when transcoding and video autoplays smoothly in both preview and background (or shows actionable FFmpeg/HEVC guidance if `ffmpeg` is absent).
-   - Switch from `Home`, `Hosting`, or `Screenshots` into **Discover content** in `Liquid Glass` mode and verify immediate smooth sliding on the left nav lens with 60fps route transition and scrolling.
-   - Visually inspect all upgraded controls across **Dark**, **Light**, **OLED**, and **Retro** modes (Lively Wallpaper card + sliders, Discover `+ Install` / Search / Dropdowns / Pagination / Tags, Library & Hosting buttons, Topbar `< >` & `No instances running`, Right Sidebar `Getting started` / `Playing as` / `News`).
+   - Select both an image wallpaper (e.g., `anastasia.jpg`) and `.mp4`/`.mov`/`.mkv`/`.webm` videos including HEVC/H.265 (e.g., `furina-bg.mp4`) in **Settings → Appearance → Lively Wallpaper**; confirm URLs resolve over `http://127.0.0.1:<port>/<token>/<safe-ascii-filename>` with zero `MEDIA_BLOCKED` errors, no unnecessary `ffmpeg` loop on images or H.264 videos, and smooth playback in both Settings preview and app background (with single-pass fast transcoding if `ffprobe` detects an incompatible codec).
+   - Switch between `Home`, `Discover content`, `Library`, `Hosting`, and `Screenshots` in `Liquid Glass` mode and verify smooth instant sliding of the left nav lens with no ~500ms route-entry freeze.
    - Switch back to `Default` theme (with no wallpaper active) to confirm 100% unchanged visual appearance.

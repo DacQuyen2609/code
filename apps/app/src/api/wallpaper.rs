@@ -1,10 +1,13 @@
 use crate::api::Result;
 use serde::{Deserialize, Serialize};
-use std::borrow::Cow;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use tauri::http::{Request, Response, StatusCode, header};
-use tauri::{AppHandle, Manager, Runtime, UriSchemeContext, UriSchemeResponder};
+use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Manager, Runtime};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::sync::watch;
 
 #[cfg(windows)]
 pub const WINDOWS_WEBVIEW_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --enable-features=PlatformHEVCDecoderSupport";
@@ -25,6 +28,22 @@ pub struct LivelyWallpaperAsset {
     pub kind: LivelyWallpaperKind,
     pub needs_transcode: bool,
 }
+
+#[derive(Clone)]
+struct WallpaperServerInfo {
+    base_url: String,
+}
+
+static WALLPAPER_SERVER: OnceLock<WallpaperServerInfo> = OnceLock::new();
+static WALLPAPER_SERVER_INIT_LOCK: Mutex<()> = Mutex::new(());
+static ACTIVE_TRANSCODE_CANCEL: Mutex<Option<(u64, watch::Sender<bool>)>> =
+    Mutex::new(None);
+static NEXT_TRANSCODE_JOB_ID: AtomicU64 = AtomicU64::new(1);
+
+const TRANSCODE_TIMEOUT: Duration = Duration::from_secs(90);
+const FFPROBE_TIMEOUT: Duration = Duration::from_secs(5);
+const HTTP_HEADER_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_HTTP_HEADER_BYTES: usize = 16 * 1024;
 
 fn io_other(err: impl std::fmt::Display) -> std::io::Error {
     std::io::Error::other(err.to_string())
@@ -73,20 +92,607 @@ fn wallpaper_mime_type(ext: &str) -> &'static str {
     }
 }
 
+fn generate_ascii_wallpaper_filename(ext: &str) -> String {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let simple = uuid::Uuid::new_v4().simple().to_string();
+    format!("wallpaper-{millis}-{}.{ext}", &simple[..8])
+}
+
+fn is_safe_ascii_wallpaper_filename(file_name: &str) -> bool {
+    !file_name.is_empty()
+        && file_name.len() <= 128
+        && file_name.starts_with("wallpaper-")
+        && !file_name.contains("..")
+        && file_name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in ab.iter().zip(bb.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn allow_wallpaper_directory<R: Runtime>(
+    app_handle: &AppHandle<R>,
+    dir: &Path,
+    canonical: Option<&Path>,
+) {
+    if let Err(err) = app_handle.asset_protocol_scope().allow_directory(dir, true)
+    {
+        tracing::warn!(
+            "Failed to register wallpaper directory {} in asset protocol scope: {}",
+            dir.display(),
+            err
+        );
+    }
+    if let Some(canonical) = canonical
+        && canonical != dir
+        && let Err(err) = app_handle
+            .asset_protocol_scope()
+            .allow_directory(canonical, true)
+    {
+        tracing::warn!(
+            "Failed to register canonical wallpaper directory {} in asset protocol scope: {}",
+            canonical.display(),
+            err
+        );
+    }
+}
+
+async fn wallpapers_dir<R: Runtime>(app_handle: &AppHandle<R>) -> Result<PathBuf> {
+    let data_dir = app_handle.path().app_data_dir().map_err(io_other)?;
+    let dir = data_dir.join("wallpapers");
+    tokio::fs::create_dir_all(&dir).await?;
+    Ok(dir)
+}
+
+async fn canonicalize_async(path: PathBuf) -> std::io::Result<PathBuf> {
+    tokio::task::spawn_blocking(move || {
+        theseus::prelude::canonicalize(&path).map_err(io_other)
+    })
+    .await
+    .map_err(io_other)?
+}
+
+/// Ensures `$APPDATA/wallpapers` exists, starts the loopback `127.0.0.1`
+/// token-gated media server on an ephemeral port once, and returns its info.
+pub fn init_wallpaper_server<R: Runtime>(
+    app_handle: &AppHandle<R>,
+) -> Result<()> {
+    let _ = ensure_wallpaper_server_info(app_handle)?;
+    Ok(())
+}
+
+fn ensure_wallpaper_server_info<R: Runtime>(
+    app_handle: &AppHandle<R>,
+) -> Result<WallpaperServerInfo> {
+    if let Some(info) = WALLPAPER_SERVER.get() {
+        return Ok(info.clone());
+    }
+
+    let _guard = WALLPAPER_SERVER_INIT_LOCK
+        .lock()
+        .map_err(|_| io_other("Wallpaper server initialization lock poisoned"))?;
+    if let Some(info) = WALLPAPER_SERVER.get() {
+        return Ok(info.clone());
+    }
+
+    let data_dir = app_handle.path().app_data_dir().map_err(io_other)?;
+    let dir = data_dir.join("wallpapers");
+    std::fs::create_dir_all(&dir)?;
+    let canonical_dir =
+        theseus::prelude::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+    allow_wallpaper_directory(app_handle, &dir, Some(&canonical_dir));
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
+    let port = listener.local_addr()?.port();
+    let token = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let info = WallpaperServerInfo {
+        base_url: format!("http://127.0.0.1:{port}/{token}"),
+    };
+
+    let _ = WALLPAPER_SERVER.set(info.clone());
+    let stored = WALLPAPER_SERVER
+        .get()
+        .cloned()
+        .unwrap_or(info);
+
+    tauri::async_runtime::spawn(async move {
+        run_wallpaper_http_server(listener, canonical_dir, token).await;
+    });
+
+    Ok(stored)
+}
+
+async fn run_wallpaper_http_server(
+    std_listener: std::net::TcpListener,
+    canonical_dir: PathBuf,
+    token: String,
+) {
+    let listener = match tokio::net::TcpListener::from_std(std_listener) {
+        Ok(listener) => listener,
+        Err(err) => {
+            tracing::error!("Failed to bind async wallpaper server socket: {err}");
+            return;
+        }
+    };
+
+    loop {
+        match listener.accept().await {
+            Ok((stream, _addr)) => {
+                let dir = canonical_dir.clone();
+                let tok = token.clone();
+                tauri::async_runtime::spawn(async move {
+                    handle_http_connection(stream, dir, tok).await;
+                });
+            }
+            Err(err) => {
+                tracing::warn!("Wallpaper HTTP server accept error: {err}");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+    }
+}
+
+fn find_header_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|pos| pos + 4)
+}
+
+async fn write_http_status_response(
+    stream: &mut tokio::net::TcpStream,
+    status_line: &str,
+    extra_headers: &str,
+) {
+    let response = format!(
+        "HTTP/1.1 {status_line}\r\n\
+         Access-Control-Allow-Origin: *\r\n\
+         Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n\
+         Access-Control-Allow-Headers: Range\r\n\
+         Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges\r\n\
+         Cross-Origin-Resource-Policy: cross-origin\r\n\
+         Connection: close\r\n\
+         {extra_headers}\r\n"
+    );
+    let _ = stream.write_all(response.as_bytes()).await;
+    let _ = stream.flush().await;
+    let _ = stream.shutdown().await;
+}
+
+enum ParsedRange {
+    Single { start: u64, end: u64 },
+    Unsatisfiable,
+}
+
+fn parse_byte_range(range_header: &str, total_len: u64) -> ParsedRange {
+    if total_len == 0 {
+        return ParsedRange::Unsatisfiable;
+    }
+
+    let Some(spec) = range_header
+        .trim()
+        .strip_prefix("bytes=")
+        .map(str::trim)
+    else {
+        return ParsedRange::Unsatisfiable;
+    };
+
+    if spec.is_empty() || spec.contains(',') {
+        return ParsedRange::Unsatisfiable;
+    }
+
+    let Some((start_raw, end_raw)) = spec.split_once('-') else {
+        return ParsedRange::Unsatisfiable;
+    };
+
+    let start_str = start_raw.trim();
+    let end_str = end_raw.trim();
+
+    if start_str.is_empty() {
+        let Ok(suffix) = end_str.parse::<u64>() else {
+            return ParsedRange::Unsatisfiable;
+        };
+        if suffix == 0 {
+            return ParsedRange::Unsatisfiable;
+        }
+        let start = total_len.saturating_sub(suffix);
+        return ParsedRange::Single {
+            start,
+            end: total_len - 1,
+        };
+    }
+
+    let Ok(start) = start_str.parse::<u64>() else {
+        return ParsedRange::Unsatisfiable;
+    };
+    if start >= total_len {
+        return ParsedRange::Unsatisfiable;
+    }
+
+    if end_str.is_empty() {
+        return ParsedRange::Single {
+            start,
+            end: total_len - 1,
+        };
+    }
+
+    let Ok(requested_end) = end_str.parse::<u64>() else {
+        return ParsedRange::Unsatisfiable;
+    };
+    if requested_end < start {
+        return ParsedRange::Unsatisfiable;
+    }
+
+    let end = requested_end.min(total_len - 1);
+    ParsedRange::Single { start, end }
+}
+
+async fn handle_http_connection(
+    mut stream: tokio::net::TcpStream,
+    canonical_dir: PathBuf,
+    token: String,
+) {
+    let mut header_buf = Vec::with_capacity(2048);
+    let mut chunk = [0u8; 1024];
+
+    let read_result = tokio::time::timeout(HTTP_HEADER_TIMEOUT, async {
+        loop {
+            let n = stream.read(&mut chunk).await?;
+            if n == 0 {
+                break;
+            }
+            header_buf.extend_from_slice(&chunk[..n]);
+            if find_header_end(&header_buf).is_some() {
+                break;
+            }
+            if header_buf.len() > MAX_HTTP_HEADER_BYTES {
+                return Err(io_invalid("HTTP header too large"));
+            }
+        }
+        Ok::<(), std::io::Error>(())
+    })
+    .await;
+
+    let Ok(Ok(())) = read_result else {
+        write_http_status_response(
+            &mut stream,
+            "400 Bad Request",
+            "Content-Length: 0\r\n",
+        )
+        .await;
+        return;
+    };
+
+    let Some(header_end) = find_header_end(&header_buf) else {
+        write_http_status_response(
+            &mut stream,
+            "400 Bad Request",
+            "Content-Length: 0\r\n",
+        )
+        .await;
+        return;
+    };
+
+    let Ok(header_text) = std::str::from_utf8(&header_buf[..header_end]) else {
+        write_http_status_response(
+            &mut stream,
+            "400 Bad Request",
+            "Content-Length: 0\r\n",
+        )
+        .await;
+        return;
+    };
+
+    let mut lines = header_text.split("\r\n");
+    let Some(request_line) = lines.next() else {
+        write_http_status_response(
+            &mut stream,
+            "400 Bad Request",
+            "Content-Length: 0\r\n",
+        )
+        .await;
+        return;
+    };
+
+    let mut parts = request_line.split_whitespace();
+    let (Some(method), Some(target)) = (parts.next(), parts.next()) else {
+        write_http_status_response(
+            &mut stream,
+            "400 Bad Request",
+            "Content-Length: 0\r\n",
+        )
+        .await;
+        return;
+    };
+
+    if method == "OPTIONS" {
+        write_http_status_response(
+            &mut stream,
+            "204 No Content",
+            "Content-Length: 0\r\n",
+        )
+        .await;
+        return;
+    }
+
+    if method != "GET" && method != "HEAD" {
+        write_http_status_response(
+            &mut stream,
+            "405 Method Not Allowed",
+            "Content-Length: 0\r\n",
+        )
+        .await;
+        return;
+    }
+
+    let mut range_header: Option<String> = None;
+    for line in lines {
+        if line.is_empty() {
+            break;
+        }
+        if let Some((name, val)) = line.split_once(':')
+            && name.trim().eq_ignore_ascii_case("range")
+        {
+            range_header = Some(val.trim().to_string());
+        }
+    }
+
+    let raw_path = target.split(['?', '#']).next().unwrap_or("");
+    let trimmed = raw_path.trim_start_matches('/');
+    let Some((req_token, file_name)) = trimmed.split_once('/') else {
+        write_http_status_response(
+            &mut stream,
+            "403 Forbidden",
+            "Content-Length: 0\r\n",
+        )
+        .await;
+        return;
+    };
+
+    if file_name.contains('/') || !constant_time_eq(req_token, &token) {
+        write_http_status_response(
+            &mut stream,
+            "403 Forbidden",
+            "Content-Length: 0\r\n",
+        )
+        .await;
+        return;
+    }
+
+    if !is_safe_ascii_wallpaper_filename(file_name) {
+        write_http_status_response(
+            &mut stream,
+            "403 Forbidden",
+            "Content-Length: 0\r\n",
+        )
+        .await;
+        return;
+    }
+
+    let Ok((ext, _)) = classify_wallpaper_extension(Path::new(file_name)) else {
+        write_http_status_response(
+            &mut stream,
+            "403 Forbidden",
+            "Content-Length: 0\r\n",
+        )
+        .await;
+        return;
+    };
+    let mime = wallpaper_mime_type(&ext);
+
+    let candidate = canonical_dir.join(file_name);
+    let Ok(canonical_file) = canonicalize_async(candidate).await else {
+        write_http_status_response(
+            &mut stream,
+            "404 Not Found",
+            "Content-Length: 0\r\n",
+        )
+        .await;
+        return;
+    };
+
+    if !canonical_file.starts_with(&canonical_dir) {
+        write_http_status_response(
+            &mut stream,
+            "403 Forbidden",
+            "Content-Length: 0\r\n",
+        )
+        .await;
+        return;
+    }
+
+    let mut file = match tokio::fs::File::open(&canonical_file).await {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            write_http_status_response(
+                &mut stream,
+                "404 Not Found",
+                "Content-Length: 0\r\n",
+            )
+            .await;
+            return;
+        }
+        Err(_) => {
+            write_http_status_response(
+                &mut stream,
+                "500 Internal Server Error",
+                "Content-Length: 0\r\n",
+            )
+            .await;
+            return;
+        }
+    };
+
+    let Ok(metadata) = file.metadata().await else {
+        write_http_status_response(
+            &mut stream,
+            "500 Internal Server Error",
+            "Content-Length: 0\r\n",
+        )
+        .await;
+        return;
+    };
+    if !metadata.is_file() {
+        write_http_status_response(
+            &mut stream,
+            "404 Not Found",
+            "Content-Length: 0\r\n",
+        )
+        .await;
+        return;
+    }
+
+    let total_len = metadata.len();
+    if method == "HEAD" {
+        let headers = format!(
+            "Content-Type: {mime}\r\n\
+             Accept-Ranges: bytes\r\n\
+             Content-Length: {total_len}\r\n\
+             Cache-Control: public, max-age=31536000, immutable\r\n"
+        );
+        write_http_status_response(&mut stream, "200 OK", &headers).await;
+        return;
+    }
+
+    if let Some(range_value) = range_header {
+        match parse_byte_range(&range_value, total_len) {
+            ParsedRange::Unsatisfiable => {
+                let headers = format!(
+                    "Content-Range: bytes */{total_len}\r\n\
+                     Accept-Ranges: bytes\r\n\
+                     Content-Length: 0\r\n"
+                );
+                write_http_status_response(
+                    &mut stream,
+                    "416 Range Not Satisfiable",
+                    &headers,
+                )
+                .await;
+                return;
+            }
+            ParsedRange::Single { start, end } => {
+                let nbytes = end + 1 - start;
+                if file.seek(SeekFrom::Start(start)).await.is_err() {
+                    write_http_status_response(
+                        &mut stream,
+                        "500 Internal Server Error",
+                        "Content-Length: 0\r\n",
+                    )
+                    .await;
+                    return;
+                }
+
+                let head = format!(
+                    "HTTP/1.1 206 Partial Content\r\n\
+                     Content-Type: {mime}\r\n\
+                     Accept-Ranges: bytes\r\n\
+                     Content-Range: bytes {start}-{end}/{total_len}\r\n\
+                     Content-Length: {nbytes}\r\n\
+                     Cache-Control: public, max-age=31536000, immutable\r\n\
+                     Access-Control-Allow-Origin: *\r\n\
+                     Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n\
+                     Access-Control-Allow-Headers: Range\r\n\
+                     Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges\r\n\
+                     Cross-Origin-Resource-Policy: cross-origin\r\n\
+                     Connection: close\r\n\r\n"
+                );
+                if stream.write_all(head.as_bytes()).await.is_ok() {
+                    let mut limited = file.take(nbytes);
+                    let _ = tokio::io::copy(&mut limited, &mut stream).await;
+                }
+                let _ = stream.flush().await;
+                let _ = stream.shutdown().await;
+                return;
+            }
+        }
+    }
+
+    let head = format!(
+        "HTTP/1.1 200 OK\r\n\
+         Content-Type: {mime}\r\n\
+         Accept-Ranges: bytes\r\n\
+         Content-Length: {total_len}\r\n\
+         Cache-Control: public, max-age=31536000, immutable\r\n\
+         Access-Control-Allow-Origin: *\r\n\
+         Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n\
+         Access-Control-Allow-Headers: Range\r\n\
+         Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges\r\n\
+         Cross-Origin-Resource-Policy: cross-origin\r\n\
+         Connection: close\r\n\r\n"
+    );
+    if stream.write_all(head.as_bytes()).await.is_ok() {
+        let _ = tokio::io::copy(&mut file, &mut stream).await;
+    }
+    let _ = stream.flush().await;
+    let _ = stream.shutdown().await;
+}
+
+fn build_wallpaper_server_url(
+    server: &WallpaperServerInfo,
+    managed_path: &Path,
+) -> Result<String> {
+    let file_name = managed_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| is_safe_ascii_wallpaper_filename(name))
+        .ok_or_else(|| io_invalid("Invalid managed wallpaper file name"))?;
+
+    Ok(format!("{}/{file_name}", server.base_url))
+}
+
+fn build_asset_payload<R: Runtime>(
+    app_handle: &AppHandle<R>,
+    managed_path: &Path,
+    file_name: String,
+    kind: LivelyWallpaperKind,
+    needs_transcode: bool,
+) -> Result<LivelyWallpaperAsset> {
+    let server = ensure_wallpaper_server_info(app_handle)?;
+    if let Err(err) = app_handle.asset_protocol_scope().allow_file(managed_path)
+    {
+        tracing::warn!(
+            "Failed to register wallpaper file {} in asset protocol scope: {}",
+            managed_path.display(),
+            err
+        );
+    }
+
+    let asset_url = build_wallpaper_server_url(&server, managed_path)?;
+
+    Ok(LivelyWallpaperAsset {
+        file_path: managed_path.to_string_lossy().into_owned(),
+        asset_url,
+        file_name,
+        kind,
+        needs_transcode,
+    })
+}
+
 fn contains_hevc_fourcc(bytes: &[u8]) -> bool {
     bytes
         .windows(4)
         .any(|w| matches!(w, b"hvc1" | b"hev1" | b"hvcC" | b"dvh1" | b"dvhe"))
 }
 
-fn detect_needs_transcode(path: &Path, ext: &str) -> bool {
-    if ext == "mkv" {
-        return true;
-    }
-    if ext != "mp4" && ext != "mov" {
-        return false;
-    }
-
+fn scan_iso_hevc_boxes(path: &Path) -> bool {
     const SCAN_WINDOW: usize = 512 * 1024;
     let Ok(mut file) = std::fs::File::open(path) else {
         return false;
@@ -117,114 +723,10 @@ fn detect_needs_transcode(path: &Path, ext: &str) -> bool {
     false
 }
 
-fn build_wallpaper_protocol_url(managed_path: &Path) -> Result<String> {
-    let file_name = managed_path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty())
-        .ok_or_else(|| io_invalid("Invalid managed wallpaper file name"))?;
-
-    let encoded = urlencoding::encode(file_name);
-
-    #[cfg(any(windows, target_os = "android"))]
-    let url = format!("http://wallpaper.localhost/{encoded}");
-    #[cfg(not(any(windows, target_os = "android")))]
-    let url = format!("wallpaper://localhost/{encoded}");
-
-    Ok(url)
-}
-
-async fn wallpapers_dir<R: Runtime>(app_handle: &AppHandle<R>) -> Result<PathBuf> {
-    let data_dir = app_handle.path().app_data_dir().map_err(io_other)?;
-    let dir = data_dir.join("wallpapers");
-    tokio::fs::create_dir_all(&dir).await?;
-    Ok(dir)
-}
-
-async fn canonicalize_async(path: PathBuf) -> std::io::Result<PathBuf> {
-    tokio::task::spawn_blocking(move || {
-        theseus::prelude::canonicalize(&path).map_err(io_other)
-    })
-    .await
-    .map_err(io_other)?
-}
-
-fn allow_wallpaper_directory<R: Runtime>(
-    app_handle: &AppHandle<R>,
-    dir: &Path,
-    canonical: Option<&Path>,
-) {
-    if let Err(err) = app_handle.asset_protocol_scope().allow_directory(dir, true)
-    {
-        tracing::warn!(
-            "Failed to register wallpaper directory {} in asset protocol scope: {}",
-            dir.display(),
-            err
-        );
-    }
-    if let Some(canonical) = canonical
-        && canonical != dir
-        && let Err(err) = app_handle
-            .asset_protocol_scope()
-            .allow_directory(canonical, true)
-    {
-        tracing::warn!(
-            "Failed to register canonical wallpaper directory {} in asset protocol scope: {}",
-            canonical.display(),
-            err
-        );
-    }
-}
-
-/// Ensures the managed `$APPDATA/wallpapers` directory exists and is registered
-/// in Tauri's asset protocol scope before the window starts requesting media.
-pub fn ensure_wallpapers_scope<R: Runtime>(
-    app_handle: &AppHandle<R>,
-) -> Result<PathBuf> {
-    let data_dir = app_handle.path().app_data_dir().map_err(io_other)?;
-    let dir = data_dir.join("wallpapers");
-    std::fs::create_dir_all(&dir)?;
-    let canonical = theseus::prelude::canonicalize(&dir).ok();
-    allow_wallpaper_directory(app_handle, &dir, canonical.as_deref());
-    Ok(dir)
-}
-
-fn build_asset_payload<R: Runtime>(
-    app_handle: &AppHandle<R>,
-    managed_path: &Path,
-    file_name: String,
-    kind: LivelyWallpaperKind,
-    needs_transcode: bool,
-) -> Result<LivelyWallpaperAsset> {
-    if let Err(err) = app_handle.asset_protocol_scope().allow_file(managed_path)
-    {
-        tracing::warn!(
-            "Failed to register wallpaper file {} in asset protocol scope: {}",
-            managed_path.display(),
-            err
-        );
-    }
-
-    let asset_url = build_wallpaper_protocol_url(managed_path)?;
-
-    Ok(LivelyWallpaperAsset {
-        file_path: managed_path.to_string_lossy().into_owned(),
-        asset_url,
-        file_name,
-        kind,
-        needs_transcode,
-    })
-}
-
-async fn detect_needs_transcode_async(path: PathBuf, ext: String) -> bool {
-    tokio::task::spawn_blocking(move || detect_needs_transcode(&path, &ext))
-        .await
-        .unwrap_or(false)
-}
-
 #[cfg(windows)]
-fn find_ffmpeg_in_package(
+fn find_executable_in_package(
     dir: &Path,
+    exe_name: &str,
     depth: usize,
     remaining_dirs: &mut usize,
 ) -> Option<PathBuf> {
@@ -233,7 +735,7 @@ fn find_ffmpeg_in_package(
     }
     *remaining_dirs -= 1;
 
-    for candidate in [dir.join("bin").join("ffmpeg.exe"), dir.join("ffmpeg.exe")] {
+    for candidate in [dir.join("bin").join(exe_name), dir.join(exe_name)] {
         if candidate.is_file() {
             return Some(candidate);
         }
@@ -246,8 +748,12 @@ fn find_ffmpeg_in_package(
         }
         let path = entry.path();
         if path.is_dir()
-            && let Some(found) =
-                find_ffmpeg_in_package(&path, depth + 1, remaining_dirs)
+            && let Some(found) = find_executable_in_package(
+                &path,
+                exe_name,
+                depth + 1,
+                remaining_dirs,
+            )
         {
             return Some(found);
         }
@@ -255,16 +761,16 @@ fn find_ffmpeg_in_package(
     None
 }
 
-fn find_ffmpeg() -> Option<PathBuf> {
+fn find_media_tool(base_name: &str) -> Option<PathBuf> {
     let exe_name = if cfg!(windows) {
-        "ffmpeg.exe"
+        format!("{base_name}.exe")
     } else {
-        "ffmpeg"
+        base_name.to_string()
     };
 
     if let Some(path_var) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path_var) {
-            let candidate = dir.join(exe_name);
+            let candidate = dir.join(&exe_name);
             if candidate.is_file() {
                 return Some(candidate);
             }
@@ -275,8 +781,11 @@ fn find_ffmpeg() -> Option<PathBuf> {
     {
         if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
             let local = PathBuf::from(local_app_data);
-            let winget_link =
-                local.join("Microsoft").join("WinGet").join("Links").join(exe_name);
+            let winget_link = local
+                .join("Microsoft")
+                .join("WinGet")
+                .join("Links")
+                .join(&exe_name);
             if winget_link.is_file() {
                 return Some(winget_link);
             }
@@ -298,8 +807,9 @@ fn find_ffmpeg() -> Option<PathBuf> {
                                 || name.starts_with("BtbN.FFmpeg")
                         });
                     if is_ffmpeg_pkg
-                        && let Some(found) = find_ffmpeg_in_package(
+                        && let Some(found) = find_executable_in_package(
                             &pkg_path,
+                            &exe_name,
                             0,
                             &mut remaining_dirs,
                         )
@@ -314,17 +824,18 @@ fn find_ffmpeg() -> Option<PathBuf> {
             let scoop = PathBuf::from(user_profile)
                 .join("scoop")
                 .join("shims")
-                .join(exe_name);
+                .join(&exe_name);
             if scoop.is_file() {
                 return Some(scoop);
             }
         }
 
-        for candidate in [
-            PathBuf::from(r"C:\ProgramData\chocolatey\bin\ffmpeg.exe"),
-            PathBuf::from(r"C:\ffmpeg\bin\ffmpeg.exe"),
-            PathBuf::from(r"C:\Program Files\ffmpeg\bin\ffmpeg.exe"),
+        for dir in [
+            r"C:\ProgramData\chocolatey\bin",
+            r"C:\ffmpeg\bin",
+            r"C:\Program Files\ffmpeg\bin",
         ] {
+            let candidate = Path::new(dir).join(&exe_name);
             if candidate.is_file() {
                 return Some(candidate);
             }
@@ -333,11 +844,8 @@ fn find_ffmpeg() -> Option<PathBuf> {
 
     #[cfg(not(windows))]
     {
-        for candidate in [
-            PathBuf::from("/opt/homebrew/bin/ffmpeg"),
-            PathBuf::from("/usr/local/bin/ffmpeg"),
-            PathBuf::from("/usr/bin/ffmpeg"),
-        ] {
+        for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"] {
+            let candidate = Path::new(dir).join(&exe_name);
             if candidate.is_file() {
                 return Some(candidate);
             }
@@ -347,21 +855,133 @@ fn find_ffmpeg() -> Option<PathBuf> {
     None
 }
 
+fn find_ffmpeg() -> Option<PathBuf> {
+    find_media_tool("ffmpeg")
+}
+
+fn find_ffprobe() -> Option<PathBuf> {
+    if let Some(ffmpeg) = find_ffmpeg()
+        && let Some(parent) = ffmpeg.parent()
+    {
+        let sibling_name = if cfg!(windows) {
+            "ffprobe.exe"
+        } else {
+            "ffprobe"
+        };
+        let sibling = parent.join(sibling_name);
+        if sibling.is_file() {
+            return Some(sibling);
+        }
+    }
+    find_media_tool("ffprobe")
+}
+
+async fn detect_needs_transcode_async(path: PathBuf, ext: String) -> bool {
+    if ext == "mkv" {
+        return true;
+    }
+    if !matches!(ext.as_str(), "mp4" | "mov" | "webm") {
+        return false;
+    }
+
+    let ffprobe = tokio::task::spawn_blocking(find_ffprobe)
+        .await
+        .ok()
+        .flatten();
+    if let Some(ffprobe_path) = ffprobe
+        && let Some(parent) = path.parent()
+        && let Some(basename) = path.file_name().and_then(|n| n.to_str())
+    {
+        let mut cmd = tokio::process::Command::new(ffprobe_path);
+        #[cfg(windows)]
+        cmd.creation_flags(0x0800_0000);
+        cmd.stdin(std::process::Stdio::null());
+        cmd.current_dir(parent);
+        cmd.kill_on_drop(true);
+        cmd.args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=codec_name",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            basename,
+        ]);
+
+        if let Ok(Ok(output)) = tokio::time::timeout(FFPROBE_TIMEOUT, cmd.output()).await
+            && output.status.success()
+        {
+            let codec = String::from_utf8_lossy(&output.stdout)
+                .trim()
+                .to_ascii_lowercase();
+            if !codec.is_empty() {
+                return !matches!(codec.as_str(), "h264" | "vp8" | "vp9" | "av1");
+            }
+        }
+    }
+
+    if matches!(ext.as_str(), "mp4" | "mov") {
+        return tokio::task::spawn_blocking(move || scan_iso_hevc_boxes(&path))
+            .await
+            .unwrap_or(false);
+    }
+
+    false
+}
+
+fn cancel_active_transcode_internal() {
+    if let Ok(mut guard) = ACTIVE_TRANSCODE_CANCEL.lock()
+        && let Some((_, tx)) = guard.take()
+    {
+        let _ = tx.send(true);
+    }
+}
+
+fn register_transcode_job() -> (u64, watch::Receiver<bool>) {
+    cancel_active_transcode_internal();
+    let job_id = NEXT_TRANSCODE_JOB_ID.fetch_add(1, Ordering::Relaxed);
+    let (tx, rx) = watch::channel(false);
+    if let Ok(mut guard) = ACTIVE_TRANSCODE_CANCEL.lock() {
+        *guard = Some((job_id, tx));
+    }
+    (job_id, rx)
+}
+
+fn clear_transcode_job(job_id: u64) {
+    if let Ok(mut guard) = ACTIVE_TRANSCODE_CANCEL.lock()
+        && guard.as_ref().is_some_and(|(id, _)| *id == job_id)
+    {
+        *guard = None;
+    }
+}
+
 async fn run_ffmpeg_transcode(
     ffmpeg: &Path,
-    input: &Path,
-    output: &Path,
-    video_args: &[&str],
+    working_dir: &Path,
+    input_name: &str,
+    tmp_name: &str,
+    tmp_path: &Path,
     include_audio: bool,
+    cancel_rx: &mut watch::Receiver<bool>,
 ) -> std::result::Result<(), String> {
+    if *cancel_rx.borrow() {
+        return Err("WALLPAPER_TRANSCODE_CANCELLED: Transcode cancelled".to_string());
+    }
+
     let mut cmd = tokio::process::Command::new(ffmpeg);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
     cmd.stdin(std::process::Stdio::null());
+    cmd.stdout(std::process::Stdio::null());
+    cmd.stderr(std::process::Stdio::piped());
+    cmd.current_dir(working_dir);
+    cmd.kill_on_drop(true);
 
     cmd.args(["-y", "-hide_banner", "-loglevel", "error"])
         .arg("-i")
-        .arg(input)
+        .arg(input_name)
         .args(["-map", "0:v:0"]);
 
     if include_audio {
@@ -375,52 +995,105 @@ async fn run_ffmpeg_transcode(
         "-sn",
         "-vf",
         "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-    ])
-    .args(video_args);
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-crf",
+        "22",
+        "-pix_fmt",
+        "yuv420p",
+    ]);
 
     if include_audio {
         cmd.args(["-c:a", "aac", "-b:a", "160k"]);
     }
 
-    cmd.args(["-movflags", "+faststart", "-f", "mp4"]).arg(output);
+    cmd.args(["-movflags", "+faststart", "-f", "mp4", tmp_name]);
 
-    let result = cmd.output().await;
-    match result {
-        Ok(out) if out.status.success() => {
-            let valid = tokio::fs::metadata(output)
+    let mut child = cmd.spawn().map_err(|err| err.to_string())?;
+    let mut stderr_pipe = child.stderr.take();
+    let timeout = tokio::time::sleep(TRANSCODE_TIMEOUT);
+    tokio::pin!(timeout);
+
+    let outcome: std::result::Result<std::process::ExitStatus, String> = tokio::select! {
+        status_res = child.wait() => {
+            status_res.map_err(|err| err.to_string())
+        }
+        changed = cancel_rx.changed() => {
+            let _ = changed;
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            let _ = tokio::fs::remove_file(tmp_path).await;
+            return Err("WALLPAPER_TRANSCODE_CANCELLED: Transcode cancelled".to_string());
+        }
+        () = &mut timeout => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            let _ = tokio::fs::remove_file(tmp_path).await;
+            return Err("WALLPAPER_TRANSCODE_TIMEOUT: Transcode timed out".to_string());
+        }
+    };
+
+    let mut stderr_bytes = Vec::new();
+    if let Some(ref mut pipe) = stderr_pipe {
+        let _ = pipe.read_to_end(&mut stderr_bytes).await;
+    }
+
+    match outcome {
+        Ok(status) if status.success() => {
+            let valid = tokio::fs::metadata(tmp_path)
                 .await
                 .is_ok_and(|meta| meta.is_file() && meta.len() > 0);
             if valid {
                 Ok(())
             } else {
-                let _ = tokio::fs::remove_file(output).await;
+                let _ = tokio::fs::remove_file(tmp_path).await;
                 Err("ffmpeg produced an empty output file".to_string())
             }
         }
-        Ok(out) => {
-            let _ = tokio::fs::remove_file(output).await;
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        Ok(status) => {
+            let _ = tokio::fs::remove_file(tmp_path).await;
+            let stderr = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
             Err(if stderr.is_empty() {
-                format!("ffmpeg exited with status {}", out.status)
+                format!("ffmpeg exited with status {status}")
             } else {
                 stderr
             })
         }
         Err(err) => {
-            let _ = tokio::fs::remove_file(output).await;
-            Err(err.to_string())
+            let _ = tokio::fs::remove_file(tmp_path).await;
+            Err(err)
         }
     }
 }
 
+/// Returns the base URL (`http://127.0.0.1:<port>/<token>`) of the per-session
+/// loopback wallpaper HTTP server.
+#[tauri::command]
+pub async fn get_wallpaper_server_url<R: Runtime>(
+    app_handle: AppHandle<R>,
+) -> Result<String> {
+    let info = ensure_wallpaper_server_info(&app_handle)?;
+    Ok(info.base_url)
+}
+
+/// Cancels any currently running background wallpaper video transcode job.
+#[tauri::command]
+pub async fn cancel_wallpaper_transcode() -> Result<()> {
+    cancel_active_transcode_internal();
+    Ok(())
+}
+
 /// Copies a user-selected image or video into the managed `$APPDATA/wallpapers`
-/// directory under a unique filename so preview/save never depend on the
-/// original path or suffer stale browser cache collisions.
+/// directory under a safe ASCII filename (`wallpaper-<timestamp>-<hex>.<ext>`).
 #[tauri::command]
 pub async fn import_lively_wallpaper<R: Runtime>(
     app_handle: AppHandle<R>,
     source_path: String,
 ) -> Result<LivelyWallpaperAsset> {
+    cancel_active_transcode_internal();
+
     let source = PathBuf::from(&source_path);
     let metadata = tokio::fs::metadata(&source).await?;
     if !metadata.is_file() {
@@ -441,7 +1114,7 @@ pub async fn import_lively_wallpaper<R: Runtime>(
     let canonical_dir = canonicalize_async(dir.clone()).await.ok();
     allow_wallpaper_directory(&app_handle, &dir, canonical_dir.as_deref());
 
-    let dest = dir.join(format!("wallpaper-{}.{ext}", uuid::Uuid::new_v4()));
+    let dest = dir.join(generate_ascii_wallpaper_filename(&ext));
     tokio::fs::copy(&source, &dest).await?;
 
     let canonical_dest = canonicalize_async(dest).await?;
@@ -460,8 +1133,8 @@ pub async fn import_lively_wallpaper<R: Runtime>(
 }
 
 /// Validates that a previously saved wallpaper still resides inside the managed
-/// `$APPDATA/wallpapers` directory, re-registers its asset scope, and returns
-/// its current `wallpaper://` URL (or `None` if removed).
+/// `$APPDATA/wallpapers` directory, migrates any legacy non-ASCII filename to a
+/// safe ASCII name if needed, and returns its loopback HTTP URL (or `None`).
 #[tauri::command]
 pub async fn resolve_lively_wallpaper<R: Runtime>(
     app_handle: AppHandle<R>,
@@ -475,7 +1148,8 @@ pub async fn resolve_lively_wallpaper<R: Runtime>(
     let Ok(canonical_dir) = canonicalize_async(dir.clone()).await else {
         return Ok(None);
     };
-    let Ok(canonical_file) = canonicalize_async(PathBuf::from(&file_path)).await
+    let Ok(mut canonical_file) =
+        canonicalize_async(PathBuf::from(&file_path)).await
     else {
         return Ok(None);
     };
@@ -494,6 +1168,19 @@ pub async fn resolve_lively_wallpaper<R: Runtime>(
     let Ok((ext, kind)) = classify_wallpaper_extension(&canonical_file) else {
         return Ok(None);
     };
+
+    let current_name = canonical_file
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    if !is_safe_ascii_wallpaper_filename(current_name) {
+        let safe_dest = canonical_dir.join(generate_ascii_wallpaper_filename(&ext));
+        if tokio::fs::rename(&canonical_file, &safe_dest).await.is_ok()
+            && let Ok(canon) = canonicalize_async(safe_dest).await
+        {
+            canonical_file = canon;
+        }
+    }
 
     allow_wallpaper_directory(&app_handle, &dir, Some(&canonical_dir));
     let file_name = canonical_file
@@ -549,6 +1236,13 @@ pub async fn transcode_wallpaper_video<R: Runtime>(
         return Err(io_invalid("Only video wallpapers can be transcoded").into());
     }
 
+    let input_name = canonical_file
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| is_safe_ascii_wallpaper_filename(name))
+        .ok_or_else(|| io_invalid("Invalid managed wallpaper source filename"))?
+        .to_string();
+
     let ffmpeg = tokio::task::spawn_blocking(find_ffmpeg)
         .await
         .map_err(io_other)?
@@ -556,111 +1250,55 @@ pub async fn transcode_wallpaper_video<R: Runtime>(
             io_other("WALLPAPER_FFMPEG_NOT_FOUND: ffmpeg executable not found")
         })?;
 
-    let tmp_dest = canonical_dir
-        .join(format!(".transcode-{}.mp4.tmp", uuid::Uuid::new_v4()));
+    let (job_id, mut cancel_rx) = register_transcode_job();
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let simple = uuid::Uuid::new_v4().simple().to_string();
+    let tmp_name = format!(".transcode-{millis}-{}.mp4.tmp", &simple[..8]);
+    let tmp_dest = canonical_dir.join(&tmp_name);
 
-    let profiles: &[&[&str]] = &[
-        #[cfg(windows)]
-        &[
-            "-c:v",
-            "h264_nvenc",
-            "-preset",
-            "p4",
-            "-cq",
-            "20",
-            "-pix_fmt",
-            "yuv420p",
-        ],
-        #[cfg(windows)]
-        &[
-            "-c:v",
-            "h264_amf",
-            "-quality",
-            "speed",
-            "-rc",
-            "cqp",
-            "-qp_i",
-            "20",
-            "-qp_p",
-            "20",
-            "-pix_fmt",
-            "yuv420p",
-        ],
-        #[cfg(windows)]
-        &[
-            "-c:v",
-            "h264_qsv",
-            "-preset",
-            "veryfast",
-            "-global_quality",
-            "20",
-            "-pix_fmt",
-            "yuv420p",
-        ],
-        &[
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "20",
-            "-pix_fmt",
-            "yuv420p",
-        ],
-    ];
+    let mut result = run_ffmpeg_transcode(
+        &ffmpeg,
+        &canonical_dir,
+        &input_name,
+        &tmp_name,
+        &tmp_dest,
+        true,
+        &mut cancel_rx,
+    )
+    .await;
 
-    let mut last_error = String::new();
-    let mut succeeded = false;
-    for video_args in profiles {
-        match run_ffmpeg_transcode(
+    if let Err(ref err) = result
+        && !err.contains("WALLPAPER_TRANSCODE_CANCELLED")
+        && !err.contains("WALLPAPER_TRANSCODE_TIMEOUT")
+    {
+        result = run_ffmpeg_transcode(
             &ffmpeg,
-            &canonical_file,
+            &canonical_dir,
+            &input_name,
+            &tmp_name,
             &tmp_dest,
-            video_args,
-            true,
-        )
-        .await
-        {
-            Ok(()) => {
-                succeeded = true;
-                break;
-            }
-            Err(err) => {
-                last_error = err;
-            }
-        }
-    }
-
-    if !succeeded {
-        let software_profile = profiles[profiles.len() - 1];
-        match run_ffmpeg_transcode(
-            &ffmpeg,
-            &canonical_file,
-            &tmp_dest,
-            software_profile,
             false,
+            &mut cancel_rx,
         )
-        .await
-        {
-            Ok(()) => {
-                succeeded = true;
-            }
-            Err(err) => {
-                last_error = err;
-            }
-        }
+        .await;
     }
 
-    if !succeeded {
+    clear_transcode_job(job_id);
+
+    if let Err(err) = result {
         let _ = tokio::fs::remove_file(&tmp_dest).await;
-        return Err(io_other(format!(
-            "Failed to transcode wallpaper video: {last_error}"
-        ))
-        .into());
+        if err.contains("WALLPAPER_TRANSCODE_CANCELLED")
+            || err.contains("WALLPAPER_TRANSCODE_TIMEOUT")
+        {
+            return Err(io_other(err).into());
+        }
+        return Err(io_other(format!("Failed to transcode wallpaper video: {err}")).into());
     }
 
-    let final_dest = canonical_dir
-        .join(format!("wallpaper-{}.mp4", uuid::Uuid::new_v4()));
+    let final_dest = canonical_dir.join(generate_ascii_wallpaper_filename("mp4"));
     if let Err(err) = tokio::fs::rename(&tmp_dest, &final_dest).await {
         let _ = tokio::fs::remove_file(&tmp_dest).await;
         return Err(err.into());
@@ -674,13 +1312,7 @@ pub async fn transcode_wallpaper_video<R: Runtime>(
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .map(str::to_string)
-        .or_else(|| {
-            canonical_file
-                .file_name()
-                .and_then(|name| name.to_str())
-                .map(str::to_string)
-        })
-        .unwrap_or_else(|| "wallpaper.mp4".to_string());
+        .unwrap_or_else(|| input_name);
 
     build_asset_payload(
         &app_handle,
@@ -755,291 +1387,9 @@ pub fn init<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
             import_lively_wallpaper,
             resolve_lively_wallpaper,
             transcode_wallpaper_video,
+            cancel_wallpaper_transcode,
+            get_wallpaper_server_url,
             cleanup_lively_wallpapers,
         ])
         .build()
-}
-
-const WALLPAPER_OPEN_RANGE_CHUNK: u64 = 2 * 1024 * 1024;
-const WALLPAPER_BOUNDED_RANGE_CHUNK: u64 = 4 * 1024 * 1024;
-
-fn wallpaper_response_builder(
-    status: StatusCode,
-) -> tauri::http::response::Builder {
-    Response::builder()
-        .status(status)
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-        .header(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, HEAD, OPTIONS")
-        .header(header::ACCESS_CONTROL_ALLOW_HEADERS, "Range")
-        .header(
-            header::ACCESS_CONTROL_EXPOSE_HEADERS,
-            "Content-Range, Content-Length, Accept-Ranges",
-        )
-}
-
-fn empty_wallpaper_response(status: StatusCode) -> Response<Cow<'static, [u8]>> {
-    wallpaper_response_builder(status)
-        .header(header::CONTENT_LENGTH, "0")
-        .body(Cow::Borrowed(&[][..]))
-        .unwrap_or_else(|_| Response::new(Cow::Borrowed(&[][..])))
-}
-
-enum ParsedRange {
-    Single { start: u64, end: u64 },
-    Unsatisfiable,
-}
-
-fn parse_byte_range(range_header: &str, total_len: u64) -> ParsedRange {
-    if total_len == 0 {
-        return ParsedRange::Unsatisfiable;
-    }
-
-    let Some(spec) = range_header
-        .trim()
-        .strip_prefix("bytes=")
-        .map(str::trim)
-    else {
-        return ParsedRange::Unsatisfiable;
-    };
-
-    if spec.is_empty() || spec.contains(',') {
-        return ParsedRange::Unsatisfiable;
-    }
-
-    let Some((start_raw, end_raw)) = spec.split_once('-') else {
-        return ParsedRange::Unsatisfiable;
-    };
-
-    let start_str = start_raw.trim();
-    let end_str = end_raw.trim();
-
-    if start_str.is_empty() {
-        let Ok(suffix) = end_str.parse::<u64>() else {
-            return ParsedRange::Unsatisfiable;
-        };
-        if suffix == 0 {
-            return ParsedRange::Unsatisfiable;
-        }
-        let start = total_len.saturating_sub(suffix);
-        let max_end =
-            start.saturating_add(WALLPAPER_BOUNDED_RANGE_CHUNK.saturating_sub(1));
-        let end = (total_len - 1).min(max_end);
-        return ParsedRange::Single { start, end };
-    }
-
-    let Ok(start) = start_str.parse::<u64>() else {
-        return ParsedRange::Unsatisfiable;
-    };
-    if start >= total_len {
-        return ParsedRange::Unsatisfiable;
-    }
-
-    if end_str.is_empty() {
-        let max_end =
-            start.saturating_add(WALLPAPER_OPEN_RANGE_CHUNK.saturating_sub(1));
-        let end = (total_len - 1).min(max_end);
-        return ParsedRange::Single { start, end };
-    }
-
-    let Ok(requested_end) = end_str.parse::<u64>() else {
-        return ParsedRange::Unsatisfiable;
-    };
-    if requested_end < start {
-        return ParsedRange::Unsatisfiable;
-    }
-
-    let max_end =
-        start.saturating_add(WALLPAPER_BOUNDED_RANGE_CHUNK.saturating_sub(1));
-    let end = requested_end.min(total_len - 1).min(max_end);
-    ParsedRange::Single { start, end }
-}
-
-fn serve_wallpaper_file_sync<R: Runtime>(
-    app_handle: &AppHandle<R>,
-    method: &tauri::http::Method,
-    raw_path: &str,
-    range_header: Option<&str>,
-) -> Response<Cow<'static, [u8]>> {
-    let trimmed = raw_path.trim_start_matches('/');
-    let Ok(decoded) = urlencoding::decode(trimmed) else {
-        return empty_wallpaper_response(StatusCode::BAD_REQUEST);
-    };
-    let file_name = decoded.into_owned();
-
-    let valid_segment = !file_name.is_empty()
-        && file_name.starts_with("wallpaper-")
-        && !file_name.contains('/')
-        && !file_name.contains('\\')
-        && !file_name.contains("..")
-        && !file_name.contains('\0');
-    if !valid_segment {
-        return empty_wallpaper_response(StatusCode::FORBIDDEN);
-    }
-
-    let Ok((ext, _)) = classify_wallpaper_extension(Path::new(&file_name)) else {
-        return empty_wallpaper_response(StatusCode::FORBIDDEN);
-    };
-    let mime = wallpaper_mime_type(&ext);
-
-    let Ok(data_dir) = app_handle.path().app_data_dir() else {
-        return empty_wallpaper_response(StatusCode::INTERNAL_SERVER_ERROR);
-    };
-    let dir = data_dir.join("wallpapers");
-    let Ok(canonical_dir) = theseus::prelude::canonicalize(&dir) else {
-        return empty_wallpaper_response(StatusCode::NOT_FOUND);
-    };
-
-    let candidate = canonical_dir.join(&file_name);
-    let Ok(canonical_file) = theseus::prelude::canonicalize(&candidate) else {
-        return empty_wallpaper_response(StatusCode::NOT_FOUND);
-    };
-    if !canonical_file.starts_with(&canonical_dir) {
-        return empty_wallpaper_response(StatusCode::FORBIDDEN);
-    }
-
-    let mut file = match std::fs::File::open(&canonical_file) {
-        Ok(file) => file,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return empty_wallpaper_response(StatusCode::NOT_FOUND);
-        }
-        Err(_) => {
-            return empty_wallpaper_response(StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    };
-
-    let Ok(metadata) = file.metadata() else {
-        return empty_wallpaper_response(StatusCode::INTERNAL_SERVER_ERROR);
-    };
-    if !metadata.is_file() {
-        return empty_wallpaper_response(StatusCode::NOT_FOUND);
-    }
-    let total_len = metadata.len();
-
-    if *method == tauri::http::Method::HEAD {
-        return wallpaper_response_builder(StatusCode::OK)
-            .header(header::CONTENT_TYPE, mime)
-            .header(header::ACCEPT_RANGES, "bytes")
-            .header(header::CONTENT_LENGTH, total_len.to_string())
-            .header(
-                header::CACHE_CONTROL,
-                "public, max-age=31536000, immutable",
-            )
-            .body(Cow::Borrowed(&[][..]))
-            .unwrap_or_else(|_| {
-                empty_wallpaper_response(StatusCode::INTERNAL_SERVER_ERROR)
-            });
-    }
-
-    if let Some(range_value) = range_header {
-        match parse_byte_range(range_value, total_len) {
-            ParsedRange::Unsatisfiable => {
-                return wallpaper_response_builder(
-                    StatusCode::RANGE_NOT_SATISFIABLE,
-                )
-                .header(header::CONTENT_RANGE, format!("bytes */{total_len}"))
-                .header(header::ACCEPT_RANGES, "bytes")
-                .header(header::CONTENT_LENGTH, "0")
-                .body(Cow::Borrowed(&[][..]))
-                .unwrap_or_else(|_| {
-                    empty_wallpaper_response(StatusCode::RANGE_NOT_SATISFIABLE)
-                });
-            }
-            ParsedRange::Single { start, end } => {
-                let nbytes = end + 1 - start;
-                let mut buf = Vec::with_capacity(nbytes as usize);
-                if file.seek(SeekFrom::Start(start)).is_err()
-                    || (&mut file).take(nbytes).read_to_end(&mut buf).is_err()
-                {
-                    return empty_wallpaper_response(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                    );
-                }
-
-                let actual_len = buf.len();
-                return wallpaper_response_builder(StatusCode::PARTIAL_CONTENT)
-                    .header(header::CONTENT_TYPE, mime)
-                    .header(header::ACCEPT_RANGES, "bytes")
-                    .header(
-                        header::CONTENT_RANGE,
-                        format!("bytes {start}-{end}/{total_len}"),
-                    )
-                    .header(header::CONTENT_LENGTH, actual_len.to_string())
-                    .header(
-                        header::CACHE_CONTROL,
-                        "public, max-age=31536000, immutable",
-                    )
-                    .body(Cow::Owned(buf))
-                    .unwrap_or_else(|_| {
-                        empty_wallpaper_response(
-                            StatusCode::INTERNAL_SERVER_ERROR,
-                        )
-                    });
-            }
-        }
-    }
-
-    let mut buf = Vec::with_capacity(total_len as usize);
-    if file.read_to_end(&mut buf).is_err() {
-        return empty_wallpaper_response(StatusCode::INTERNAL_SERVER_ERROR);
-    }
-
-    let actual_len = buf.len();
-    wallpaper_response_builder(StatusCode::OK)
-        .header(header::CONTENT_TYPE, mime)
-        .header(header::ACCEPT_RANGES, "bytes")
-        .header(header::CONTENT_LENGTH, actual_len.to_string())
-        .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
-        .body(Cow::Owned(buf))
-        .unwrap_or_else(|_| {
-            empty_wallpaper_response(StatusCode::INTERNAL_SERVER_ERROR)
-        })
-}
-
-/// Custom asynchronous `wallpaper://` URI scheme protocol streaming managed
-/// wallpaper images and videos with explicit MIME types and HTTP `206 Partial
-/// Content` byte-range support for Windows WebView2 `<video>` playback.
-pub fn handle_wallpaper_protocol<R: Runtime>(
-    ctx: UriSchemeContext<'_, R>,
-    request: Request<Vec<u8>>,
-    responder: UriSchemeResponder,
-) {
-    let method = request.method().clone();
-
-    if method == tauri::http::Method::OPTIONS {
-        responder.respond(empty_wallpaper_response(StatusCode::NO_CONTENT));
-        return;
-    }
-
-    if method != tauri::http::Method::GET && method != tauri::http::Method::HEAD
-    {
-        responder.respond(empty_wallpaper_response(
-            StatusCode::METHOD_NOT_ALLOWED,
-        ));
-        return;
-    }
-
-    let app_handle = ctx.app_handle().clone();
-    let raw_path = request.uri().path().to_string();
-    let range_header = request
-        .headers()
-        .get(header::RANGE)
-        .and_then(|val| val.to_str().ok())
-        .map(str::to_string);
-
-    tauri::async_runtime::spawn(async move {
-        let response = tokio::task::spawn_blocking(move || {
-            serve_wallpaper_file_sync(
-                &app_handle,
-                &method,
-                &raw_path,
-                range_header.as_deref(),
-            )
-        })
-        .await
-        .unwrap_or_else(|_| {
-            empty_wallpaper_response(StatusCode::INTERNAL_SERVER_ERROR)
-        });
-
-        responder.respond(response);
-    });
 }

@@ -1303,6 +1303,10 @@ html[data-ui-theme='liquid-glass'] {
 			z-index: 1;
 		}
 
+		#sidebar-teleport-target {
+			contain: layout style;
+		}
+
 		.sidebar-upgrade-link {
 			background: var(--lg-sidebar-upgrade-bg);
 			border-top: 1px solid var(--lg-border-subtle);

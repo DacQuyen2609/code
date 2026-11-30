@@ -85,12 +85,18 @@ function clearTranscodeWatchdog(): void {
 	}
 }
 
-function triggerAutoTranscode(filePath: string | null): boolean {
+function triggerAutoTranscode(filePath: string | null, force = false): boolean {
 	if (isDisposed || !filePath || wallpaper.active.kind !== 'video') {
 		return false
 	}
+	if (!wallpaper.activeAssetUrl?.startsWith('http://127.0.0.1:')) {
+		return false
+	}
+	if (!force && !wallpaper.needsTranscode(filePath)) {
+		return false
+	}
 	const fileName = wallpaper.active.fileName
-	void wallpaper.ensurePlayableVideo(filePath, fileName).then((asset) => {
+	void wallpaper.ensurePlayableVideo(filePath, fileName, { force }).then((asset) => {
 		if (!asset && !isDisposed && wallpaper.active.filePath === filePath && !wallpaper.mediaError) {
 			wallpaper.setMediaError('codec')
 		}
@@ -104,6 +110,7 @@ function scheduleTranscodeWatchdog(filePath: string | null, assetUrl: string | n
 		isDisposed ||
 		!filePath ||
 		!assetUrl ||
+		!assetUrl.startsWith('http://127.0.0.1:') ||
 		wallpaper.active.kind !== 'video' ||
 		!wallpaper.needsTranscode(filePath)
 	) {
@@ -127,7 +134,7 @@ function scheduleTranscodeWatchdog(filePath: string | null, assetUrl: string | n
 			video.videoHeight === 0 ||
 			(video.error && (video.error.code === 3 || video.error.code === 4))
 		) {
-			triggerAutoTranscode(filePath)
+			triggerAutoTranscode(filePath, false)
 		}
 	}, 1500)
 }
@@ -139,17 +146,26 @@ function handleVideoMetadata(event: Event): void {
 		clearTranscodeWatchdog()
 		return
 	}
-	if (target.readyState >= 2) {
+	if (
+		target.readyState >= 2 &&
+		wallpaper.activeAssetUrl?.startsWith('http://127.0.0.1:') &&
+		wallpaper.needsTranscode(wallpaper.active.filePath)
+	) {
 		clearTranscodeWatchdog()
-		triggerAutoTranscode(wallpaper.active.filePath)
+		triggerAutoTranscode(wallpaper.active.filePath, false)
 	}
 }
 
 function handleVideoLoaded(event: Event): void {
 	const target = event.target as HTMLVideoElement | null
-	if (target && (target.videoWidth === 0 || target.videoHeight === 0)) {
+	if (
+		target &&
+		(target.videoWidth === 0 || target.videoHeight === 0) &&
+		wallpaper.activeAssetUrl?.startsWith('http://127.0.0.1:') &&
+		wallpaper.needsTranscode(wallpaper.active.filePath)
+	) {
 		clearTranscodeWatchdog()
-		triggerAutoTranscode(wallpaper.active.filePath)
+		triggerAutoTranscode(wallpaper.active.filePath, false)
 		return
 	}
 	clearTranscodeWatchdog()
@@ -166,9 +182,17 @@ function handleVideoError(event: Event): void {
 		message: target?.error?.message,
 		src: wallpaper.activeAssetUrl,
 	})
+	const currentFilePath = wallpaper.active.filePath
+	const isLoopback = Boolean(wallpaper.activeAssetUrl?.startsWith('http://127.0.0.1:'))
+	const shouldTryTranscode =
+		isLoopback &&
+		Boolean(currentFilePath) &&
+		(wallpaper.needsTranscode(currentFilePath) || code === 3)
 	if (code === 3 || code === 4) {
-		if (!triggerAutoTranscode(wallpaper.active.filePath)) {
-			wallpaper.setMediaError('codec')
+		if (!shouldTryTranscode || !triggerAutoTranscode(currentFilePath, code === 3)) {
+			if (!wallpaper.mediaError) {
+				wallpaper.setMediaError('codec')
+			}
 		}
 	} else if (code === 2) {
 		wallpaper.setMediaError('network')
@@ -275,6 +299,7 @@ watch(
 )
 
 onMounted(() => {
+	void wallpaper.hydrateWallpaper()
 	document.addEventListener('visibilitychange', handleVisibilityChange, { passive: true })
 	void refreshWindowPauseState()
 

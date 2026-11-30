@@ -197,8 +197,15 @@ watch(
 
 function handlePreviewVideoReady(event: Event): void {
 	const target = event.target as HTMLVideoElement | null
-	if (target && (target.videoWidth === 0 || target.videoHeight === 0)) {
-		void livelyWallpaper.ensurePlayableVideo(props.modelValue.filePath, props.modelValue.fileName)
+	const filePath = props.modelValue.filePath
+	const isLoopback = Boolean(previewAssetUrl.value?.startsWith('http://127.0.0.1:'))
+	if (
+		target &&
+		(target.videoWidth === 0 || target.videoHeight === 0) &&
+		isLoopback &&
+		livelyWallpaper.needsTranscode(filePath)
+	) {
+		void livelyWallpaper.ensurePlayableVideo(filePath, props.modelValue.fileName)
 		return
 	}
 	previewVideoErrorCode.value = null
@@ -212,12 +219,16 @@ function handlePreviewVideoError(event: Event): void {
 		message: target?.error?.message,
 		src: previewAssetUrl.value,
 	})
-	if ((code === 3 || code === 4) && props.modelValue.filePath) {
-		previewVideoErrorCode.value = code
-		void livelyWallpaper.ensurePlayableVideo(props.modelValue.filePath, props.modelValue.fileName)
-		return
-	}
+	const filePath = props.modelValue.filePath
+	const isLoopback = Boolean(previewAssetUrl.value?.startsWith('http://127.0.0.1:'))
+	const shouldTryTranscode =
+		isLoopback && Boolean(filePath) && (livelyWallpaper.needsTranscode(filePath) || code === 3)
 	previewVideoErrorCode.value = code
+	if (shouldTryTranscode) {
+		void livelyWallpaper.ensurePlayableVideo(filePath, props.modelValue.fileName, {
+			force: code === 3,
+		})
+	}
 }
 
 function updateConfig(patch: Partial<LivelyWallpaperConfig>): void {
@@ -232,6 +243,7 @@ async function selectWallpaperMedia(): Promise<void> {
 	const epoch = ++pickEpoch
 	importError.value = null
 	importing.value = true
+	void livelyWallpaper.cancelTranscode()
 
 	try {
 		const picked = await pickWallpaperFile(formatMessage(messages.dialogTitle))
@@ -267,6 +279,8 @@ async function selectWallpaperMedia(): Promise<void> {
 function clearWallpaper(): void {
 	pickEpoch += 1
 	importError.value = null
+	previewVideoErrorCode.value = null
+	void livelyWallpaper.cancelTranscode()
 	updateConfig({ ...DEFAULT_LIVELY_WALLPAPER_CONFIG })
 }
 

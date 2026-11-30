@@ -1,4 +1,4 @@
-import { convertFileSrc, invoke } from '@tauri-apps/api/core'
+import { invoke } from '@tauri-apps/api/core'
 
 export type LivelyWallpaperKind = 'image' | 'video'
 
@@ -10,12 +10,8 @@ export interface LivelyWallpaperAsset {
 	needsTranscode?: boolean
 }
 
-export function convertWallpaperFileSrc(filePath: string): string {
-	const fileName = filePath.split(/[/\\]/).pop() ?? ''
-	if (!fileName) {
-		return convertFileSrc(filePath)
-	}
-	return convertFileSrc(fileName, 'wallpaper')
+export function getWallpaperServerUrl(): Promise<string> {
+	return invoke<string>('plugin:wallpaper|get_wallpaper_server_url')
 }
 
 export function importLivelyWallpaper(sourcePath: string): Promise<LivelyWallpaperAsset> {
@@ -38,6 +34,10 @@ export function transcodeWallpaperVideo(
 		filePath,
 		fileName: fileName ?? null,
 	})
+}
+
+export function cancelWallpaperTranscode(): Promise<void> {
+	return invoke<void>('plugin:wallpaper|cancel_wallpaper_transcode')
 }
 
 export function cleanupLivelyWallpapers(keepFilePath: string | null): Promise<void> {

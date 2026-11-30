@@ -181,6 +181,7 @@ import {
 	instanceListQueryOptions,
 	screenshotKeys,
 } from '@/pages/instance/query-options'
+import { preloadBrowseTags } from '@/platform/adapters/browse/tags-cache'
 import { createFileDownload } from '@/platform/adapters/file-download'
 import { createIconCache } from '@/platform/adapters/icon-cache'
 import { createAppClient } from '@/platform/modrinth-client'
@@ -1437,6 +1438,21 @@ onMounted(() => {
 	void livelyWallpaper.hydrateWallpaper()
 	void adBlocker.hydrateAdBlocker()
 
+	let browsePrewarmed = false
+	const stopBrowsePrewarmWatch = watch(
+		stateInitialized,
+		(ready) => {
+			if (!ready || browsePrewarmed) return
+			browsePrewarmed = true
+			stopBrowsePrewarmWatch()
+			setTimeout(() => {
+				void preloadBrowseTags()
+				void import('@/platform/adapters/browse/browse-page.vue')
+			}, 600)
+		},
+		{ immediate: true },
+	)
+
 	error.setErrorModal(errorModal.value)
 	error.setMinecraftAuthErrorModal(minecraftAuthErrorModal.value)
 	error.setMinecraftRequiredModal(minecraftRequiredModal.value)
@@ -2269,7 +2285,9 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 			<RouterView v-else v-slot="{ Component }">
 				<template v-if="Component">
 					<Suspense @pending="onSuspensePending" @resolve="onSuspenseResolve">
-						<component :is="Component"></component>
+						<KeepAlive include="BrowsePage">
+							<component :is="Component"></component>
+						</KeepAlive>
 					</Suspense>
 				</template>
 			</RouterView>

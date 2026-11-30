@@ -1,8 +1,8 @@
 import { computed, reactive } from 'vue'
 
 import {
+	cancelWallpaperTranscode,
 	cleanupLivelyWallpapers,
-	convertWallpaperFileSrc,
 	importLivelyWallpaper,
 	type LivelyWallpaperAsset,
 	type LivelyWallpaperKind,
@@ -112,19 +112,15 @@ function persistWallpaperConfig(config: LivelyWallpaperConfig): void {
 }
 
 const initialPreferred = readStoredWallpaperConfig()
-const initialAssetUrls: Record<string, string> = {}
-if (initialPreferred.filePath) {
-	try {
-		initialAssetUrls[initialPreferred.filePath] = convertWallpaperFileSrc(initialPreferred.filePath)
-	} catch {
-		// Ignore early convertFileSrc errors; hydrateWallpaper resolves cleanly via IPC
-	}
-}
 
 const inFlightTranscodes = new Map<string, Promise<LivelyWallpaperAsset | null>>()
 const transcodedPaths = new Set<string>()
 const failedTranscodePaths = new Set<string>()
 const needsTranscodeByPath = new Map<string, boolean>()
+
+function isLoopbackMediaUrl(url: string | null | undefined): boolean {
+	return Boolean(url && url.startsWith('http://127.0.0.1:'))
+}
 
 const state = reactive<{
 	preferred: LivelyWallpaperConfig
@@ -137,7 +133,7 @@ const state = reactive<{
 }>({
 	preferred: initialPreferred,
 	preview: null,
-	assetUrls: initialAssetUrls,
+	assetUrls: {},
 	mediaError: null,
 	transcoding: false,
 	transcodingFilePath: null,
@@ -165,6 +161,9 @@ async function hydrateWallpaper(): Promise<void> {
 	if (!targetPath) {
 		return
 	}
+	if (isLoopbackMediaUrl(state.assetUrls[targetPath])) {
+		return
+	}
 
 	activeHydrationPromise = (async () => {
 		try {
@@ -173,6 +172,13 @@ async function hydrateWallpaper(): Promise<void> {
 				state.assetUrls[targetPath] = resolved.assetUrl
 				state.assetUrls[resolved.filePath] = resolved.assetUrl
 				needsTranscodeByPath.set(resolved.filePath, Boolean(resolved.needsTranscode))
+				if (resolved.filePath !== targetPath && state.preferred.filePath === targetPath) {
+					setPreferred({
+						...state.preferred,
+						filePath: resolved.filePath,
+						kind: resolved.kind,
+					})
+				}
 			} else if (state.preferred.filePath === targetPath) {
 				setPreferred({ ...DEFAULT_LIVELY_WALLPAPER_CONFIG })
 			}
@@ -187,6 +193,8 @@ async function hydrateWallpaper(): Promise<void> {
 }
 
 async function importWallpaper(sourcePath: string): Promise<LivelyWallpaperAsset> {
+	state.transcoding = false
+	state.transcodingFilePath = null
 	const imported = await importLivelyWallpaper(sourcePath)
 	state.mediaError = null
 	failedTranscodePaths.delete(imported.filePath)
@@ -202,12 +210,30 @@ function needsTranscode(filePath: string | null | undefined): boolean {
 	return Boolean(needsTranscodeByPath.get(filePath))
 }
 
+async function cancelTranscode(): Promise<void> {
+	state.transcoding = false
+	state.transcodingFilePath = null
+	try {
+		await cancelWallpaperTranscode()
+	} catch {
+		// Safe no-op outside Tauri runtime
+	}
+}
+
 async function ensurePlayableVideo(
 	filePath: string | null | undefined,
 	preferredFileName?: string | null,
+	options?: { force?: boolean },
 ): Promise<LivelyWallpaperAsset | null> {
 	if (!filePath) return null
 	if (transcodedPaths.has(filePath) || failedTranscodePaths.has(filePath)) {
+		return null
+	}
+	const assetUrl = getAssetUrl(filePath)
+	if (!isLoopbackMediaUrl(assetUrl)) {
+		return null
+	}
+	if (!needsTranscode(filePath) && !options?.force) {
 		return null
 	}
 
@@ -254,8 +280,11 @@ async function ensurePlayableVideo(
 			state.lastTranscoded = { fromPath: filePath, asset }
 			return asset
 		} catch (err) {
-			failedTranscodePaths.add(filePath)
 			const msg = err instanceof Error ? err.message : String(err)
+			if (msg.includes('WALLPAPER_TRANSCODE_CANCELLED')) {
+				return null
+			}
+			failedTranscodePaths.add(filePath)
 			state.mediaError = msg.includes('WALLPAPER_FFMPEG_NOT_FOUND')
 				? 'ffmpeg-missing'
 				: 'transcode-failed'
@@ -323,6 +352,7 @@ const store = reactive({
 	importWallpaper,
 	needsTranscode,
 	ensurePlayableVideo,
+	cancelTranscode,
 	setPreferred,
 	setPreview,
 	setMediaError,
