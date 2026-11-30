@@ -191,3 +191,74 @@ Phase 4 targeted `.card-shadow.bg-bg-raised.rounded-xl`, `[data-library-instance
   - Compile `liquid-glass.scss` with Sass and assert 0 unscoped top-level selectors.
   - Inspect `git diff --stat` (zero `apps/frontend`, zero `packages/ui` beyond existing 1-line slot, zero `apps/app` Rust regressions).
   - Run `ponytail-review` + `code-review` pass, update `.gemini/LIQUID_GLASS_HANDOFF.md`, and create final `wip(liquid-glass)` commit.
+
+---
+
+## 6. Phase 6 — `liquidGL` Optical & Motion Overhaul, Lively Wallpaper & `Block ADS`
+
+### 6.1 Research & Architectural Findings (`naughtyduk/liquidGL`, `apple-design`, `ui-ux-pro-max`)
+
+1. **`naughtyduk/liquidGL` Optical & Motion Parameter Translation (Vue 3 + WebView2):**
+   - Primary-source `naughtyduk/liquidGL` parameters: `bezelDepth` (`0.08`), `bezelWidth` (`0.15`), `refraction` (`0.02–0.05`), `aberration` (`0.5` prismatic R/B edge split scaling with bevel refraction and dropping to `0` at center), `frost` (low blur radius keeping surface/highlights razor-sharp), `specular: true` (independent bright specular sheen), `interactionViscosity` (`0.65`), and `tiltEase` (`400ms`).
+   - **WebView2 Optical Upgrade:** Replace heavy `14px–16px` blur & opaque fills with crisp low-blur crystal transmission (`blur(3px–5px)` + `url(#lg-refract-pill)` on floating lenses, `blur(6px–8px)` on interactive controls, `blur(10px–12px)` on chrome/modals, `saturate(200%–225%)`, low-opacity specular gradients), keeping exact neutral `rgb(128, 128, 128)` center displacement for **0% text distortion**.
+   - **Zero Nested Backdrop-Root Trapping on `NavTabs`:** Move the `nav.rounded-full.bg-bg-raised` capsule blur onto a `::before` sibling pseudo-element (`z-index: 0`) rather than `nav` itself, so the sliding active glass droplet (`> .pointer-events-none.absolute.rounded-full`) is NOT trapped inside a parent backdrop root and refracts live wallpaper/content directly while tab labels stay razor-sharp at `z-[1]`, using spring-overshoot `cubic-bezier(0.34, 1.48, 0.64, 1)` over `320ms` combined with `NavTabs`'s built-in leading/trailing edge stagger.
+   - **Elastic Sidebar Glass Droplet & Pointer Physics (`apps/app-frontend/src/app/shell/liquid-glass-motion/`):**
+     - Left `.app-grid-navbar` sliding glass droplet (`nav-lens.vue`) powered by an underdamped spring integrator (`stiffness: 340, damping: 24, mass: 0.85`) with area-preserving viscous stretch during travel (`scaleY = 1 + min(0.28, |vy| * 0.00045)`, `scaleX = 1 / sqrt(scaleY)`), cleanly hiding `.nav-button::before` only when `liquid-glass` + `advancedRendering` + `!prefers-reduced-motion` are active.
+     - Single delegated, passive, rAF-throttled pointer tracker (`use-pointer-sheen.ts`) updating `--mx`, `--my`, `--lg-hover` on interactive buttons/pills/cards for cursor-following radial specular sheen, plus tactile press compression (`scale: 0.96` in `80ms` → elastic rebound `380ms cubic-bezier(0.34, 1.56, 0.64, 1)`). Automatically unmounts/disables when `advancedRendering` is off or `prefers-reduced-motion: reduce` matches (`motion.md › Best practices`).
+
+2. **Lively Wallpaper Architecture (Tauri Asset Scope + Safe Storage + Playback):**
+   - **Critical Tauri CSP & Scope Finding (`apps/app/tauri.conf.json`):**
+     - `csp.media-src` is currently `"'self' https://*.githubusercontent.com"` — MUST add `asset: http://asset.localhost https://asset.localhost blob:` so `<video :src="convertFileSrc(...)">` is not blocked by CSP (and add `https://asset.localhost` to `img-src`).
+     - Add `"$APPDATA/wallpapers/*"`, `"$APPCONFIG/wallpapers/*"`, `"$CONFIG/wallpapers/*"` to `app.security.assetProtocol.scope`, AND call `app.asset_protocol_scope().allow_directory(&wallpapers_dir, true)` at startup (`main.rs`) and on import so custom data directories also work.
+   - **Managed Copy & Safe Preview/Reset Cleanup (`apps/app/src/api/wallpaper.rs`):**
+     - `import_lively_wallpaper(source_path)` validates extension allowlist (`png, jpg, jpeg, webp, gif` → `image`; `mp4, webm, mov` → `video`), copies into `$APPDATA/wallpapers/wallpaper-<uuid>.<ext>` (cache-busting unique name, immune if original file moves), and returns `{ filePath, assetUrl, fileName, kind }` via `tauri_convert_file_src`.
+     - `resolve_lively_wallpaper(file_path)` validates managed file existence on boot and re-allows scope.
+     - `cleanup_lively_wallpapers(keep_file_path)` deletes orphaned files on Save / Reset / Clear so live previewing + clicking Reset never deletes the previously saved wallpaper.
+   - **Shell Stacking & Auto-Pause (`apps/app-frontend/src/app/shell/lively-wallpaper/index.vue`):**
+     - `.app-contents` (`z-index: 1`) is a sibling of `.app-grid-layout` (`z-index: auto`), while `.app-title-bar` and `.app-grid-navbar` sit at `z-index: 2`. Mounting `<LivelyWallpaper />` as a top-level `position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden;` layer before `.app-grid-layout` places it cleanly behind every shell surface without trapping `position: fixed` descendants or touching `<img>`/`<svg>` icons.
+     - Applies live CSS `filter: brightness(...) blur(...)` with dynamic slight `scale()` compensation when `blur > 0` so blurred viewport edges never expose dark seams.
+     - Defaults videos to `muted: true, volume: 0` for clean Chromium autoplay (`playing-video.md`, `ui-ux-pro-max`), supports user unmute + volume slider (`0%–100%`) with one-shot user-gesture audio unlock fallback on cold boot, and auto-pauses when `document.hidden` or the Tauri window is minimized/hidden.
+   - **Appearance Settings Integration:** Placed directly below `<UiThemeSelector />` inside `#after-color-theme` of `apps/app-frontend/src/features/settings/display/appearance-settings.vue` using `@modrinth/ui` `Slider` (`sliders.md › Desktop`) and wired into `useSavable` live preview + Save / Reset (`localStorage['modrinth-lively-wallpaper']` + `data-has-wallpaper` boot hydration in `public/theme-boot.js`).
+
+3. **`Block ADS` Full-Stack Architecture (Rust Native Ad WebView + Frontend Sidebar Reclaim):**
+   - **Rust Hard Gate (`apps/app/src/api/ads.rs` + `apps/app/build.rs`):**
+     - Add `pub blocked: bool` to `AdsState`, initialized synchronously in `ads::init()` from `$APPDATA/block-ads.json` (zero SQLite migration risk, zero startup race/flash).
+     - Gate `should_show_ads_webview`, the 5-minute refresh loop, `init_ads_window` (early `Ok(())` before `window.add_child`), and all consent commands (`show_ads_consent_ui`, `expand_ads_consent_webview`, `should_show_ads_consent_popup`, `perform_ads_consent_action`) when `state.blocked` is `true`.
+     - Expose `get_ads_blocked` and `set_ads_blocked(blocked: bool)`: persists `$APPDATA/block-ads.json`, updates `state.blocked`, emits `AdsConsentRequired(false)`, and immediately hides + closes (`webview.close()`) any live `ads-window` child webview when enabled.
+   - **Frontend Wiring & Sidebar Reclaim (`apps/app-frontend/`):**
+     - Mirror persisted state in `localStorage['modrinth-block-ads']` via `apps/app-frontend/src/composables/use-ad-blocker.ts` synced with Rust `get_ads_blocked` / `set_ads_blocked`.
+     - Gate `showAd` and `adConsentAvailable` in `apps/app-frontend/src/App.vue` on `!adBlocker.blocked`. When enabled, `<Promotion v-if="showAd" />` unmounts `.ad-parent` + promo strip, `promotionPaddingStyle` clears, and `.app-sidebar-scrollable` automatically expands to fill 100% of the sidebar height with zero black boxes or layout gaps.
+   - **Appearance Settings Placement (Very Bottom):**
+     - Add a single optional 1-line `<slot name="after-toggles" />` at the bottom of `packages/ui/src/layouts/shared/appearance-settings/layout.vue` (zero effect on `apps/frontend`).
+     - Render **`Block ADS`** (`Toggle` switch, `toggles.md › Desktop › Switches`) at the very bottom of `apps/app-frontend/src/features/settings/display/appearance-settings.vue`.
+
+---
+
+### 6.2 Phase 6 Checkpointed Execution Steps (Pending `[GATE 1]` Approval)
+
+- **Step 6.1 — Liquid Glass Optical & Motion Overhaul:**
+  - Upgrade `apps/app-frontend/src/app/shell/liquid-glass-filters/{displacement.ts,index.vue}` with `liquidGL` optical constants (`bezelDepth`, `bezelWidth`, prismatic `aberration`).
+  - Create `apps/app-frontend/src/app/shell/liquid-glass-motion/{spring.ts,use-pointer-sheen.ts,nav-lens.vue}` and mount in `App.vue` (preserving `show_window` fix untouched).
+  - Overhaul `apps/app-frontend/src/assets/stylesheets/liquid-glass.scss` for crystal-clear low-blur refraction, non-nested `NavTabs` sliding elastic droplet, pointer-tracking `--mx`/`--my` specular sheen, tactile `scale(0.96)` spring press compression, and 4-mode WCAG AA contrast + reduced-motion/software fallbacks.
+  - Checkpoint: update `.gemini/LIQUID_GLASS_HANDOFF.md` + `wip(liquid-glass)` commit.
+- **Step 6.2 — Lively Wallpaper Rust Backend & Tauri Security Scope:**
+  - Update `apps/app/tauri.conf.json` (`assetProtocol.scope` + `csp.media-src`/`img-src`).
+  - Create `apps/app/src/api/wallpaper.rs` (`import_lively_wallpaper`, `resolve_lively_wallpaper`, `cleanup_lively_wallpapers`), wire into `apps/app/src/api/mod.rs`, `apps/app/src/main.rs`, `apps/app/build.rs`, and `apps/app/capabilities/plugins.json`.
+  - Verify `cargo check -p theseus_gui --features export-app-events`.
+  - Checkpoint: update `.gemini/LIQUID_GLASS_HANDOFF.md` + `wip(liquid-glass)` commit.
+- **Step 6.3 — Lively Wallpaper Frontend Layer, State & Settings UI:**
+  - Add `pickWallpaperFile()` in `apps/app-frontend/src/platform/dialogs.ts` and `apps/app-frontend/src/platform/wallpaper.ts`.
+  - Create `apps/app-frontend/src/composables/use-lively-wallpaper.ts` + update `apps/app-frontend/public/theme-boot.js`.
+  - Create `apps/app-frontend/src/app/shell/lively-wallpaper/index.vue` (auto-pause on window hidden/minimized, muted-by-default video audio unlock, brightness/blur controls) and mount behind `.app-grid-layout` in `App.vue` + update wallpaper-active transparency in `liquid-glass.scss`.
+  - Create `apps/app-frontend/src/features/settings/display/lively-wallpaper-settings.vue` directly below `UiThemeSelector` in `appearance-settings.vue` (live preview + Save/Reset).
+  - Checkpoint: update `.gemini/LIQUID_GLASS_HANDOFF.md` + `wip(liquid-glass)` commit.
+- **Step 6.4 — `Block ADS` Toggle (Rust + Frontend + Bottom of Appearance Settings):**
+  - Update `apps/app/src/api/ads.rs` + `apps/app/build.rs` (`AdsState.blocked`, `$APPDATA/block-ads.json`, `get_ads_blocked`, `set_ads_blocked`, close live `ads-window`).
+  - Update `apps/app-frontend/src/helpers/ads.js`, create `apps/app-frontend/src/composables/use-ad-blocker.ts`, and gate `showAd` / `adConsentAvailable` in `apps/app-frontend/src/App.vue`.
+  - Add 1-line `<slot name="after-toggles" />` in `packages/ui/src/layouts/shared/appearance-settings/layout.vue` and render `Block ADS` toggle at the very bottom of `apps/app-frontend/src/features/settings/display/appearance-settings.vue`.
+  - Run `pnpm --filter @modrinth/app-frontend intl:extract`.
+  - Checkpoint: update `.gemini/LIQUID_GLASS_HANDOFF.md` + `wip(liquid-glass)` commit.
+- **Step 6.5 — Verification, Z-Index/Media Audit, Reviews & Final Checkpoint:**
+  - Run `cargo check -p theseus_gui --features export-app-events`, `npx --yes pnpm@12.11.2 prepr:frontend:app`, `npx --yes pnpm@12.11.2 exec turbo run build --filter=@modrinth/app-frontend`, and Sass CSS scoping AST scan (`0` unintended unscoped selectors).
+  - Verify `0` changes in `apps/frontend`, `show_window` fix intact, zero `backdrop-filter` on `<img>`/`<svg>`/media, and run `code-review` + `ponytail-review`.
+  - Update `.gemini/LIQUID_GLASS_HANDOFF.md` + final `wip(liquid-glass)` commit.

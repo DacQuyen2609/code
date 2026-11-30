@@ -15,8 +15,8 @@ let cleanupMediaListeners: (() => void) | undefined
 const filterSpecs = computed(() => {
 	if (!maps.value) return []
 	return [
-		{ id: 'lg-refract-pill', href: maps.value.pill, scaleR: 16, scaleG: 13.5, scaleB: 11 },
-		{ id: 'lg-refract-panel', href: maps.value.panel, scaleR: 18, scaleG: 15.5, scaleB: 13 },
+		{ id: 'lg-refract-pill', href: maps.value.pill, scaleR: 18, scaleG: 14, scaleB: 10 },
+		{ id: 'lg-refract-panel', href: maps.value.panel, scaleR: 20, scaleG: 16, scaleB: 12 },
 	]
 })
 

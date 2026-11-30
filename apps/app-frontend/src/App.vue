@@ -72,6 +72,8 @@ import { RouterView, useRoute, useRouter } from 'vue-router'
 import { useRouteLoading } from '@/app/runtime/use-route-loading'
 import { useSharedInstanceLockSync } from '@/app/runtime/use-shared-instance-lock-sync'
 import LiquidGlassFilters from '@/app/shell/liquid-glass-filters/index.vue'
+import LiquidGlassNavLens from '@/app/shell/liquid-glass-motion/nav-lens.vue'
+import { useLiquidGlassPointerSheen } from '@/app/shell/liquid-glass-motion/use-pointer-sheen'
 import AppSidebar from '@/app/shell/sidebar/index.vue'
 import AppTitleBar from '@/app/shell/title-bar/index.vue'
 import { trackExternalFileDownload } from '@/components/ui/download-manager/external-file-downloads'
@@ -208,6 +210,9 @@ import { AppPopupNotificationManager } from './providers/app-popup-notifications
 debugStartup('App setup entered')
 const appSettings = useAppSettings()
 const appTheme = useTheme()
+useLiquidGlassPointerSheen(
+	computed(() => appTheme.uiThemeActive === 'liquid-glass' && appTheme.advancedRendering),
+)
 const quickInstances = useQuickInstanceLimit()
 const router = useRouter()
 const route = useRoute()
@@ -2045,6 +2050,9 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 		<div
 			class="app-grid-navbar bg-bg-raised flex flex-col p-[0.5rem] pt-0 gap-[0.25rem] w-[--left-bar-width]"
 		>
+			<LiquidGlassNavLens
+				v-if="appTheme.uiThemeActive === 'liquid-glass' && appTheme.advancedRendering"
+			/>
 			<NavButton
 				v-tooltip.right="formatMessage(messages.home)"
 				to="/"

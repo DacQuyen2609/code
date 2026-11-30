@@ -10,6 +10,10 @@ export const REDUCED_REFRACTION_MEDIA_QUERIES = [
 ] as const
 
 const REFRACTIVE_INDEX_GLASS = 1.52
+// Derived from naughtyduk/liquidGL defaults (`bezelDepth: 0.08`, `bezelWidth: 0.15`).
+const BEZEL_DEPTH = 0.08
+const BEZEL_WIDTH_PILL = 0.16
+const BEZEL_WIDTH_PANEL = 0.14
 
 let cachedMaps: LiquidGlassDisplacementMaps | null = null
 
@@ -49,11 +53,11 @@ function convexSquircleDeflection(u: number): number {
 	if (u <= 0 || u >= 1) return 0
 	const oneMinusU = 1 - u
 	const core = Math.max(1e-6, 1 - oneMinusU ** 4)
-	const height = core ** 0.25
-	const slope = oneMinusU ** 3 / core ** 0.75
+	const height = core ** 0.25 * (1 + BEZEL_DEPTH * 2.5)
+	const slope = (oneMinusU ** 3 / core ** 0.75) * (1 + BEZEL_DEPTH * 2.0)
 	const thetaI = Math.atan(slope)
 	const thetaT = Math.asin(clamp(Math.sin(thetaI) / REFRACTIVE_INDEX_GLASS, -1, 1))
-	const innerTaper = 1 - smoothstep(0.72, 1.0, u)
+	const innerTaper = 1 - smoothstep(0.76, 1.0, u)
 	return Math.tan(thetaI - thetaT) * height * innerTaper
 }
 
@@ -156,8 +160,10 @@ export function getLiquidGlassDisplacementMaps(): LiquidGlassDisplacementMaps | 
 	if (typeof document === 'undefined') return null
 	if (cachedMaps) return cachedMaps
 
-	const pill = createBezelDisplacementDataUri(160, 48, 24, 9)
-	const panel = createBezelDisplacementDataUri(192, 128, 20, 12)
+	const pillBezelPx = Math.max(6, Math.round(48 * BEZEL_WIDTH_PILL))
+	const panelBezelPx = Math.max(8, Math.round(128 * BEZEL_WIDTH_PANEL * 0.72))
+	const pill = createBezelDisplacementDataUri(160, 48, 24, pillBezelPx)
+	const panel = createBezelDisplacementDataUri(192, 128, 20, panelBezelPx)
 	if (!pill || !panel) return null
 
 	cachedMaps = { pill, panel }

@@ -1,0 +1,129 @@
+import { onScopeDispose, type Ref, watch } from 'vue'
+
+const INTERACTIVE_GLASS_SELECTOR = [
+	'[data-button]',
+	'.btn',
+	'.nav-button',
+	'nav.rounded-full.bg-bg-raised > a.button-animation',
+	'nav.rounded-full.bg-bg-raised > div.button-animation',
+	'.filter-pills__chips > button',
+	'.preview-radio',
+	'[data-library-instance-card]',
+	'.skin-button',
+	'.project-card-container > div.border-surface-4.bg-surface-3.rounded-2xl',
+].join(', ')
+
+const DISABLED_GLASS_SELECTOR = ':disabled, [aria-disabled="true"], .disabled, .skin-button--disabled'
+
+function clampPercent(value: number): string {
+	return `${Math.min(100, Math.max(0, value)).toFixed(1)}%`
+}
+
+/**
+ * Tracks pointer position on interactive glass surfaces with a single passive
+ * rAF-throttled delegated listener to drive `--mx` / `--my` radial specular sheen.
+ */
+export function useLiquidGlassPointerSheen(enabled: Ref<boolean>): void {
+	if (typeof window === 'undefined' || typeof document === 'undefined') {
+		return
+	}
+
+	const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+	let activeElement: HTMLElement | null = null
+	let rafId = 0
+	let pendingTarget: EventTarget | null = null
+	let pendingX = 0
+	let pendingY = 0
+	let listenersAttached = false
+
+	function clearActiveElement() {
+		if (!activeElement) return
+		delete activeElement.dataset.lgHover
+		activeElement.style.removeProperty('--mx')
+		activeElement.style.removeProperty('--my')
+		activeElement = null
+	}
+
+	function flushPointerFrame() {
+		rafId = 0
+		if (!enabled.value || reducedMotionQuery.matches || !(pendingTarget instanceof Element)) {
+			clearActiveElement()
+			return
+		}
+
+		const candidate = pendingTarget.closest(INTERACTIVE_GLASS_SELECTOR)
+		if (!(candidate instanceof HTMLElement) || candidate.matches(DISABLED_GLASS_SELECTOR)) {
+			clearActiveElement()
+			return
+		}
+
+		if (activeElement && activeElement !== candidate) {
+			clearActiveElement()
+		}
+
+		const rect = candidate.getBoundingClientRect()
+		if (rect.width <= 0 || rect.height <= 0) {
+			clearActiveElement()
+			return
+		}
+
+		const mx = clampPercent(((pendingX - rect.left) / rect.width) * 100)
+		const my = clampPercent(((pendingY - rect.top) / rect.height) * 100)
+
+		activeElement = candidate
+		candidate.dataset.lgHover = 'true'
+		candidate.style.setProperty('--mx', mx)
+		candidate.style.setProperty('--my', my)
+	}
+
+	function onPointerMove(event: PointerEvent) {
+		pendingTarget = event.target
+		pendingX = event.clientX
+		pendingY = event.clientY
+		if (!rafId) {
+			rafId = window.requestAnimationFrame(flushPointerFrame)
+		}
+	}
+
+	function onPointerReset() {
+		if (rafId) {
+			window.cancelAnimationFrame(rafId)
+			rafId = 0
+		}
+		pendingTarget = null
+		clearActiveElement()
+	}
+
+	function syncListeners() {
+		const shouldAttach = enabled.value && !reducedMotionQuery.matches
+		if (shouldAttach === listenersAttached) return
+
+		if (shouldAttach) {
+			document.addEventListener('pointermove', onPointerMove, { passive: true })
+			document.addEventListener('pointerleave', onPointerReset, { passive: true })
+			window.addEventListener('blur', onPointerReset)
+			listenersAttached = true
+		} else {
+			document.removeEventListener('pointermove', onPointerMove)
+			document.removeEventListener('pointerleave', onPointerReset)
+			window.removeEventListener('blur', onPointerReset)
+			listenersAttached = false
+			onPointerReset()
+		}
+	}
+
+	const stopWatch = watch(enabled, syncListeners, { immediate: true })
+	reducedMotionQuery.addEventListener('change', syncListeners)
+
+	onScopeDispose(() => {
+		stopWatch()
+		reducedMotionQuery.removeEventListener('change', syncListeners)
+		if (listenersAttached) {
+			document.removeEventListener('pointermove', onPointerMove)
+			document.removeEventListener('pointerleave', onPointerReset)
+			window.removeEventListener('blur', onPointerReset)
+			listenersAttached = false
+		}
+		onPointerReset()
+	})
+}
