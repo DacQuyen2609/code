@@ -4,11 +4,15 @@ import { useRoute } from 'vue-router'
 
 import { computeViscousStretch, LIQUID_LENS_SPRING, type SpringState, stepSpring } from './spring'
 
-interface LensMeasurement {
+interface CachedButtonRect {
 	left: number
 	top: number
 	width: number
 	height: number
+}
+
+interface LensMeasurement extends CachedButtonRect {
+	element: HTMLElement
 	state: 'active' | 'subpage'
 }
 
@@ -21,9 +25,15 @@ let hostEl: HTMLElement | null = null
 let mutationObserver: MutationObserver | null = null
 let resizeObserver: ResizeObserver | null = null
 let rafId = 0
+let syncRafId = 0
+let pendingSyncAnimate = false
 let lastFrameTime = 0
 let initialized = false
 let isDisposed = false
+
+let geometryCache = new WeakMap<HTMLElement, CachedButtonRect>()
+let optimisticTarget: HTMLElement | null = null
+let optimisticIntentAt = 0
 
 let currentX = 0
 let currentWidth = 48
@@ -35,53 +45,118 @@ let scaleX = 1
 let scaleY = 1
 let visible = false
 
-function measureActiveNavButton(): LensMeasurement | null {
+let appliedWidth = -1
+let appliedHeight = -1
+let appliedOpacity = ''
+let appliedState = ''
+let appliedWillChange = ''
+
+function measureButtonRelativeToHost(target: HTMLElement): CachedButtonRect | null {
 	if (!hostEl) return null
-	const activeBtn = hostEl.querySelector('.nav-button.router-link-active')
-	const subpageBtn = activeBtn ? null : hostEl.querySelector('.nav-button.subpage-active')
-	const target = activeBtn ?? subpageBtn
-	if (!(target instanceof HTMLElement)) {
-		return null
+	const cached = geometryCache.get(target)
+	if (cached) {
+		return cached
 	}
 
-	const hostRect = hostEl.getBoundingClientRect()
-	const targetRect = target.getBoundingClientRect()
-	const width = target.offsetWidth || targetRect.width
-	const height = target.offsetHeight || targetRect.height
+	const width = target.offsetWidth
+	const height = target.offsetHeight
 	if (width <= 0 || height <= 0) {
 		return null
 	}
 
-	// Center on unscaled geometry so button `:active` press scale never shifts lens size/target.
-	const left =
-		targetRect.left + targetRect.width / 2 - width / 2 - hostRect.left + hostEl.scrollLeft
-	const top = targetRect.top + targetRect.height / 2 - height / 2 - hostRect.top + hostEl.scrollTop
+	let left = 0
+	let top = 0
+	let cur: HTMLElement | null = target
+	while (cur && cur !== hostEl) {
+		left += cur.offsetLeft
+		top += cur.offsetTop
+		const parent = cur.offsetParent
+		if (!(parent instanceof HTMLElement) || !hostEl.contains(parent)) {
+			break
+		}
+		cur = parent
+	}
 
+	if (cur !== hostEl) {
+		const hostRect = hostEl.getBoundingClientRect()
+		const targetRect = target.getBoundingClientRect()
+		left = targetRect.left + targetRect.width / 2 - width / 2 - hostRect.left + hostEl.scrollLeft
+		top = targetRect.top + targetRect.height / 2 - height / 2 - hostRect.top + hostEl.scrollTop
+	}
+
+	const rect: CachedButtonRect = { left, top, width, height }
+	geometryCache.set(target, rect)
+	return rect
+}
+
+function findActiveNavTarget(): { element: HTMLElement; state: 'active' | 'subpage' } | null {
+	if (!hostEl) return null
+	const activeBtn = hostEl.querySelector('.nav-button.router-link-active')
+	if (activeBtn instanceof HTMLElement) {
+		return { element: activeBtn, state: 'active' }
+	}
+	const subpageBtn = hostEl.querySelector('.nav-button.subpage-active')
+	if (subpageBtn instanceof HTMLElement) {
+		return { element: subpageBtn, state: 'subpage' }
+	}
+	return null
+}
+
+function measureActiveNavButton(): LensMeasurement | null {
+	const found = findActiveNavTarget()
+	if (!found) return null
+	const rect = measureButtonRelativeToHost(found.element)
+	if (!rect) return null
 	return {
-		left,
-		top,
-		width,
-		height,
-		state: activeBtn ? 'active' : 'subpage',
+		...rect,
+		element: found.element,
+		state: found.state,
 	}
 }
 
-function applyLensStyles() {
+function applyLensStyles(isAnimating: boolean) {
 	const el = lensEl.value
 	if (!el || !hostEl) return
 
 	if (!visible) {
-		el.style.opacity = '0'
+		if (appliedOpacity !== '0') {
+			el.style.opacity = '0'
+			appliedOpacity = '0'
+		}
+		if (appliedWillChange !== 'auto') {
+			el.style.willChange = 'auto'
+			appliedWillChange = 'auto'
+		}
 		delete hostEl.dataset.lgNavLens
 		return
 	}
 
-	hostEl.dataset.lgNavLens = 'active'
-	el.dataset.state = lensState
-	el.style.opacity = '1'
-	el.style.width = `${currentWidth}px`
-	el.style.height = `${currentHeight}px`
-	el.style.transform = `translate3d(${currentX}px, ${spring.position}px, 0) scale(${scaleX.toFixed(4)}, ${scaleY.toFixed(4)})`
+	if (hostEl.dataset.lgNavLens !== 'active') {
+		hostEl.dataset.lgNavLens = 'active'
+	}
+	if (appliedState !== lensState) {
+		el.dataset.state = lensState
+		appliedState = lensState
+	}
+	if (appliedOpacity !== '1') {
+		el.style.opacity = '1'
+		appliedOpacity = '1'
+	}
+	if (appliedWidth !== currentWidth) {
+		el.style.width = `${currentWidth}px`
+		appliedWidth = currentWidth
+	}
+	if (appliedHeight !== currentHeight) {
+		el.style.height = `${currentHeight}px`
+		appliedHeight = currentHeight
+	}
+	const desiredWillChange = isAnimating ? 'transform' : 'auto'
+	if (appliedWillChange !== desiredWillChange) {
+		el.style.willChange = desiredWillChange
+		appliedWillChange = desiredWillChange
+	}
+
+	el.style.transform = `translate3d(${currentX.toFixed(2)}px, ${spring.position.toFixed(2)}px, 0) scale(${scaleX.toFixed(4)}, ${scaleY.toFixed(4)})`
 }
 
 function stopAnimation() {
@@ -98,11 +173,12 @@ function tickFrame(timestamp: number) {
 		spring = { position: targetY, velocity: 0 }
 		scaleX = 1
 		scaleY = 1
-		applyLensStyles()
+		applyLensStyles(false)
 		return
 	}
 
-	const dt = lastFrameTime ? (timestamp - lastFrameTime) / 1000 : 1 / 60
+	const rawDt = lastFrameTime ? (timestamp - lastFrameTime) / 1000 : 1 / 60
+	const dt = Math.min(Math.max(rawDt, 1 / 240), 1 / 30)
 	lastFrameTime = timestamp
 	spring = stepSpring(spring, targetY, dt, LIQUID_LENS_SPRING)
 
@@ -112,34 +188,18 @@ function tickFrame(timestamp: number) {
 		scaleX = 1
 		scaleY = 1
 		lastFrameTime = 0
-		applyLensStyles()
+		applyLensStyles(false)
 		return
 	}
 
 	const stretch = computeViscousStretch(spring.velocity)
 	scaleX = stretch.scaleX
 	scaleY = stretch.scaleY
-	applyLensStyles()
+	applyLensStyles(true)
 	rafId = window.requestAnimationFrame(tickFrame)
 }
 
-function syncTarget(animate: boolean) {
-	if (isDisposed || reducedMotionQuery?.matches) {
-		visible = false
-		initialized = false
-		stopAnimation()
-		applyLensStyles()
-		return
-	}
-
-	const measurement = measureActiveNavButton()
-	if (!measurement) {
-		visible = false
-		stopAnimation()
-		applyLensStyles()
-		return
-	}
-
+function applyMeasurement(measurement: LensMeasurement, animate: boolean) {
 	visible = true
 	currentX = measurement.left
 	currentWidth = measurement.width
@@ -153,19 +213,73 @@ function syncTarget(animate: boolean) {
 		scaleX = 1
 		scaleY = 1
 		stopAnimation()
-		applyLensStyles()
+		applyLensStyles(false)
 		return
 	}
 
-	if (!rafId && Math.abs(spring.position - targetY) >= 0.15) {
-		lastFrameTime = 0
-		rafId = window.requestAnimationFrame(tickFrame)
+	if (Math.abs(spring.position - targetY) >= 0.15 || Math.abs(spring.velocity) >= 0.5) {
+		if (!rafId) {
+			lastFrameTime = 0
+			applyLensStyles(true)
+			rafId = window.requestAnimationFrame(tickFrame)
+		}
 	} else {
-		applyLensStyles()
+		applyLensStyles(false)
 	}
 }
 
+function syncTarget(animate: boolean) {
+	if (isDisposed || reducedMotionQuery?.matches) {
+		visible = false
+		initialized = false
+		stopAnimation()
+		applyLensStyles(false)
+		return
+	}
+
+	const measurement = measureActiveNavButton()
+	if (!measurement) {
+		visible = false
+		stopAnimation()
+		applyLensStyles(false)
+		return
+	}
+
+	applyMeasurement(measurement, animate)
+}
+
+function scheduleSync(animate: boolean) {
+	if (isDisposed) return
+	pendingSyncAnimate = pendingSyncAnimate || animate
+	if (syncRafId) return
+	syncRafId = window.requestAnimationFrame(() => {
+		syncRafId = 0
+		const shouldAnimate = pendingSyncAnimate
+		pendingSyncAnimate = false
+		syncTarget(shouldAnimate)
+	})
+}
+
+function onHostClickCapture(event: MouseEvent) {
+	if (isDisposed || !hostEl || reducedMotionQuery?.matches) return
+	const target = event.target
+	if (!(target instanceof Element)) return
+
+	const linkBtn = target.closest('a.nav-button[href]:not(.disabled)')
+	if (!(linkBtn instanceof HTMLElement) || !hostEl.contains(linkBtn)) {
+		return
+	}
+
+	const rect = measureButtonRelativeToHost(linkBtn)
+	if (!rect) return
+
+	optimisticTarget = linkBtn
+	optimisticIntentAt = performance.now()
+	applyMeasurement({ ...rect, element: linkBtn, state: 'active' }, true)
+}
+
 function onReducedMotionChange() {
+	optimisticTarget = null
 	syncTarget(false)
 }
 
@@ -176,17 +290,22 @@ onMounted(async () => {
 	if (!hostEl) return
 
 	syncTarget(false)
+	hostEl.addEventListener('click', onHostClickCapture, { capture: true, passive: true })
 	reducedMotionQuery?.addEventListener('change', onReducedMotionChange)
 
-	mutationObserver = new MutationObserver(() => syncTarget(true))
+	mutationObserver = new MutationObserver(() => {
+		geometryCache = new WeakMap()
+		scheduleSync(false)
+	})
 	mutationObserver.observe(hostEl, {
 		subtree: true,
 		childList: true,
-		attributes: true,
-		attributeFilter: ['class'],
 	})
 
-	resizeObserver = new ResizeObserver(() => syncTarget(false))
+	resizeObserver = new ResizeObserver(() => {
+		geometryCache = new WeakMap()
+		scheduleSync(false)
+	})
 	resizeObserver.observe(hostEl)
 })
 
@@ -195,17 +314,36 @@ watch(
 	async () => {
 		await nextTick()
 		if (isDisposed) return
-		syncTarget(true)
+
+		const found = findActiveNavTarget()
+		const recentOptimistic =
+			optimisticTarget !== null && performance.now() - optimisticIntentAt < 400
+		if (
+			recentOptimistic &&
+			found &&
+			found.element === optimisticTarget &&
+			found.state === 'active'
+		) {
+			return
+		}
+
+		optimisticTarget = null
+		scheduleSync(true)
 	},
 )
 
 onScopeDispose(() => {
 	isDisposed = true
 	stopAnimation()
+	if (syncRafId) {
+		window.cancelAnimationFrame(syncRafId)
+		syncRafId = 0
+	}
 	reducedMotionQuery?.removeEventListener('change', onReducedMotionChange)
 	mutationObserver?.disconnect()
 	resizeObserver?.disconnect()
 	if (hostEl) {
+		hostEl.removeEventListener('click', onHostClickCapture, { capture: true })
 		delete hostEl.dataset.lgNavLens
 		hostEl = null
 	}

@@ -510,6 +510,7 @@ fn main() {
                     .commands(&[
                         "import_lively_wallpaper",
                         "resolve_lively_wallpaper",
+                        "transcode_wallpaper_video",
                         "cleanup_lively_wallpapers",
                     ])
                     .default_permission(

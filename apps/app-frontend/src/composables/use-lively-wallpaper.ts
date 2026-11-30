@@ -7,9 +7,17 @@ import {
 	type LivelyWallpaperAsset,
 	type LivelyWallpaperKind,
 	resolveLivelyWallpaper,
+	transcodeWallpaperVideo,
 } from '@/platform/wallpaper.ts'
 
 export type { LivelyWallpaperAsset, LivelyWallpaperKind }
+
+export type LivelyWallpaperMediaError =
+	| 'codec'
+	| 'ffmpeg-missing'
+	| 'transcode-failed'
+	| 'network'
+	| 'unknown'
 
 export interface LivelyWallpaperConfig {
 	filePath: string | null
@@ -113,16 +121,27 @@ if (initialPreferred.filePath) {
 	}
 }
 
+const inFlightTranscodes = new Map<string, Promise<LivelyWallpaperAsset | null>>()
+const transcodedPaths = new Set<string>()
+const failedTranscodePaths = new Set<string>()
+const needsTranscodeByPath = new Map<string, boolean>()
+
 const state = reactive<{
 	preferred: LivelyWallpaperConfig
 	preview: LivelyWallpaperConfig | null
 	assetUrls: Record<string, string>
-	mediaError: 'codec' | 'network' | 'unknown' | null
+	mediaError: LivelyWallpaperMediaError | null
+	transcoding: boolean
+	transcodingFilePath: string | null
+	lastTranscoded: { fromPath: string; asset: LivelyWallpaperAsset } | null
 }>({
 	preferred: initialPreferred,
 	preview: null,
 	assetUrls: initialAssetUrls,
 	mediaError: null,
+	transcoding: false,
+	transcodingFilePath: null,
+	lastTranscoded: null,
 })
 
 const active = computed<LivelyWallpaperConfig>(() => state.preview ?? state.preferred)
@@ -153,6 +172,7 @@ async function hydrateWallpaper(): Promise<void> {
 			if (resolved) {
 				state.assetUrls[targetPath] = resolved.assetUrl
 				state.assetUrls[resolved.filePath] = resolved.assetUrl
+				needsTranscodeByPath.set(resolved.filePath, Boolean(resolved.needsTranscode))
 			} else if (state.preferred.filePath === targetPath) {
 				setPreferred({ ...DEFAULT_LIVELY_WALLPAPER_CONFIG })
 			}
@@ -169,8 +189,89 @@ async function hydrateWallpaper(): Promise<void> {
 async function importWallpaper(sourcePath: string): Promise<LivelyWallpaperAsset> {
 	const imported = await importLivelyWallpaper(sourcePath)
 	state.mediaError = null
+	failedTranscodePaths.delete(imported.filePath)
 	state.assetUrls[imported.filePath] = imported.assetUrl
+	needsTranscodeByPath.set(imported.filePath, Boolean(imported.needsTranscode))
 	return imported
+}
+
+function needsTranscode(filePath: string | null | undefined): boolean {
+	if (!filePath) return false
+	if (transcodedPaths.has(filePath)) return false
+	if (filePath.toLowerCase().endsWith('.mkv')) return true
+	return Boolean(needsTranscodeByPath.get(filePath))
+}
+
+async function ensurePlayableVideo(
+	filePath: string | null | undefined,
+	preferredFileName?: string | null,
+): Promise<LivelyWallpaperAsset | null> {
+	if (!filePath) return null
+	if (transcodedPaths.has(filePath) || failedTranscodePaths.has(filePath)) {
+		return null
+	}
+
+	const existing = inFlightTranscodes.get(filePath)
+	if (existing) {
+		return existing
+	}
+
+	const job = (async () => {
+		state.transcoding = true
+		state.transcodingFilePath = filePath
+		state.mediaError = null
+
+		try {
+			const displayName =
+				preferredFileName ??
+				(state.preview?.filePath === filePath ? state.preview.fileName : null) ??
+				(state.preferred.filePath === filePath ? state.preferred.fileName : null)
+			const asset = await transcodeWallpaperVideo(filePath, displayName)
+			state.assetUrls[asset.filePath] = asset.assetUrl
+			transcodedPaths.add(filePath)
+			transcodedPaths.add(asset.filePath)
+			needsTranscodeByPath.set(filePath, false)
+			needsTranscodeByPath.set(asset.filePath, false)
+			state.mediaError = null
+
+			if (state.preview?.filePath === filePath) {
+				state.preview = {
+					...state.preview,
+					filePath: asset.filePath,
+					kind: 'video',
+				}
+			}
+
+			if (state.preferred.filePath === filePath) {
+				setPreferred({
+					...state.preferred,
+					filePath: asset.filePath,
+					kind: 'video',
+				})
+				void cleanupUnusedWallpapers(asset.filePath)
+			}
+
+			state.lastTranscoded = { fromPath: filePath, asset }
+			return asset
+		} catch (err) {
+			failedTranscodePaths.add(filePath)
+			const msg = err instanceof Error ? err.message : String(err)
+			state.mediaError = msg.includes('WALLPAPER_FFMPEG_NOT_FOUND')
+				? 'ffmpeg-missing'
+				: 'transcode-failed'
+			console.error('Failed to transcode lively wallpaper video:', err)
+			return null
+		} finally {
+			inFlightTranscodes.delete(filePath)
+			if (state.transcodingFilePath === filePath) {
+				state.transcoding = false
+				state.transcodingFilePath = null
+			}
+		}
+	})()
+
+	inFlightTranscodes.set(filePath, job)
+	return job
 }
 
 function setPreferred(next: LivelyWallpaperConfig): void {
@@ -191,7 +292,7 @@ function setPreview(next: LivelyWallpaperConfig | null): void {
 	}
 }
 
-function setMediaError(code: 'codec' | 'network' | 'unknown' | null): void {
+function setMediaError(code: LivelyWallpaperMediaError | null): void {
 	state.mediaError = code
 }
 
@@ -215,8 +316,13 @@ const store = reactive({
 	activeAssetUrl,
 	hasWallpaper,
 	mediaError: computed(() => state.mediaError),
+	transcoding: computed(() => state.transcoding),
+	transcodingFilePath: computed(() => state.transcodingFilePath),
+	lastTranscoded: computed(() => state.lastTranscoded),
 	hydrateWallpaper,
 	importWallpaper,
+	needsTranscode,
+	ensurePlayableVideo,
 	setPreferred,
 	setPreview,
 	setMediaError,

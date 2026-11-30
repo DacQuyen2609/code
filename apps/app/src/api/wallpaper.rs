@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use tauri::http::{Request, Response, StatusCode, header};
 use tauri::{AppHandle, Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
+#[cfg(windows)]
+pub const WINDOWS_WEBVIEW_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --enable-features=PlatformHEVCDecoderSupport";
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum LivelyWallpaperKind {
@@ -20,6 +23,7 @@ pub struct LivelyWallpaperAsset {
     pub asset_url: String,
     pub file_name: String,
     pub kind: LivelyWallpaperKind,
+    pub needs_transcode: bool,
 }
 
 fn io_other(err: impl std::fmt::Display) -> std::io::Error {
@@ -43,7 +47,7 @@ fn classify_wallpaper_extension(
 
     let kind = match ext.as_str() {
         "png" | "jpg" | "jpeg" | "webp" | "gif" => LivelyWallpaperKind::Image,
-        "mp4" | "webm" | "mov" => LivelyWallpaperKind::Video,
+        "mp4" | "webm" | "mov" | "mkv" => LivelyWallpaperKind::Video,
         _ => {
             return Err(io_invalid(format!(
                 "Unsupported wallpaper format '.{ext}'"
@@ -60,12 +64,57 @@ fn wallpaper_mime_type(ext: &str) -> &'static str {
         "mp4" => "video/mp4",
         "webm" => "video/webm",
         "mov" => "video/quicktime",
+        "mkv" => "video/x-matroska",
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
         "webp" => "image/webp",
         "gif" => "image/gif",
         _ => "application/octet-stream",
     }
+}
+
+fn contains_hevc_fourcc(bytes: &[u8]) -> bool {
+    bytes
+        .windows(4)
+        .any(|w| matches!(w, b"hvc1" | b"hev1" | b"hvcC" | b"dvh1" | b"dvhe"))
+}
+
+fn detect_needs_transcode(path: &Path, ext: &str) -> bool {
+    if ext == "mkv" {
+        return true;
+    }
+    if ext != "mp4" && ext != "mov" {
+        return false;
+    }
+
+    const SCAN_WINDOW: usize = 512 * 1024;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    if len == 0 {
+        return false;
+    }
+
+    let head_len = (len as usize).min(SCAN_WINDOW);
+    let mut buf = vec![0u8; head_len];
+    if file.read_exact(&mut buf).is_ok() && contains_hevc_fourcc(&buf) {
+        return true;
+    }
+
+    if len > SCAN_WINDOW as u64 {
+        let tail_start = len.saturating_sub(SCAN_WINDOW as u64);
+        let tail_len = (len - tail_start) as usize;
+        buf.resize(tail_len, 0);
+        if file.seek(SeekFrom::Start(tail_start)).is_ok()
+            && file.read_exact(&mut buf).is_ok()
+            && contains_hevc_fourcc(&buf)
+        {
+            return true;
+        }
+    }
+
+    false
 }
 
 fn build_wallpaper_protocol_url(managed_path: &Path) -> Result<String> {
@@ -145,6 +194,7 @@ fn build_asset_payload<R: Runtime>(
     managed_path: &Path,
     file_name: String,
     kind: LivelyWallpaperKind,
+    needs_transcode: bool,
 ) -> Result<LivelyWallpaperAsset> {
     if let Err(err) = app_handle.asset_protocol_scope().allow_file(managed_path)
     {
@@ -162,7 +212,205 @@ fn build_asset_payload<R: Runtime>(
         asset_url,
         file_name,
         kind,
+        needs_transcode,
     })
+}
+
+async fn detect_needs_transcode_async(path: PathBuf, ext: String) -> bool {
+    tokio::task::spawn_blocking(move || detect_needs_transcode(&path, &ext))
+        .await
+        .unwrap_or(false)
+}
+
+#[cfg(windows)]
+fn find_ffmpeg_in_package(
+    dir: &Path,
+    depth: usize,
+    remaining_dirs: &mut usize,
+) -> Option<PathBuf> {
+    if *remaining_dirs == 0 || depth > 3 {
+        return None;
+    }
+    *remaining_dirs -= 1;
+
+    for candidate in [dir.join("bin").join("ffmpeg.exe"), dir.join("ffmpeg.exe")] {
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        if *remaining_dirs == 0 {
+            break;
+        }
+        let path = entry.path();
+        if path.is_dir()
+            && let Some(found) =
+                find_ffmpeg_in_package(&path, depth + 1, remaining_dirs)
+        {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn find_ffmpeg() -> Option<PathBuf> {
+    let exe_name = if cfg!(windows) {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    };
+
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join(exe_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+            let local = PathBuf::from(local_app_data);
+            let winget_link =
+                local.join("Microsoft").join("WinGet").join("Links").join(exe_name);
+            if winget_link.is_file() {
+                return Some(winget_link);
+            }
+
+            let packages_dir =
+                local.join("Microsoft").join("WinGet").join("Packages");
+            if let Ok(entries) = std::fs::read_dir(&packages_dir) {
+                let mut remaining_dirs = 64usize;
+                for entry in entries.flatten().take(64) {
+                    let pkg_path = entry.path();
+                    if !pkg_path.is_dir() {
+                        continue;
+                    }
+                    let is_ffmpeg_pkg = pkg_path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| {
+                            name.starts_with("Gyan.FFmpeg")
+                                || name.starts_with("BtbN.FFmpeg")
+                        });
+                    if is_ffmpeg_pkg
+                        && let Some(found) = find_ffmpeg_in_package(
+                            &pkg_path,
+                            0,
+                            &mut remaining_dirs,
+                        )
+                    {
+                        return Some(found);
+                    }
+                }
+            }
+        }
+
+        if let Some(user_profile) = std::env::var_os("USERPROFILE") {
+            let scoop = PathBuf::from(user_profile)
+                .join("scoop")
+                .join("shims")
+                .join(exe_name);
+            if scoop.is_file() {
+                return Some(scoop);
+            }
+        }
+
+        for candidate in [
+            PathBuf::from(r"C:\ProgramData\chocolatey\bin\ffmpeg.exe"),
+            PathBuf::from(r"C:\ffmpeg\bin\ffmpeg.exe"),
+            PathBuf::from(r"C:\Program Files\ffmpeg\bin\ffmpeg.exe"),
+        ] {
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    {
+        for candidate in [
+            PathBuf::from("/opt/homebrew/bin/ffmpeg"),
+            PathBuf::from("/usr/local/bin/ffmpeg"),
+            PathBuf::from("/usr/bin/ffmpeg"),
+        ] {
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    None
+}
+
+async fn run_ffmpeg_transcode(
+    ffmpeg: &Path,
+    input: &Path,
+    output: &Path,
+    video_args: &[&str],
+    include_audio: bool,
+) -> std::result::Result<(), String> {
+    let mut cmd = tokio::process::Command::new(ffmpeg);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
+    cmd.stdin(std::process::Stdio::null());
+
+    cmd.args(["-y", "-hide_banner", "-loglevel", "error"])
+        .arg("-i")
+        .arg(input)
+        .args(["-map", "0:v:0"]);
+
+    if include_audio {
+        cmd.args(["-map", "0:a?"]);
+    } else {
+        cmd.arg("-an");
+    }
+
+    cmd.args([
+        "-dn",
+        "-sn",
+        "-vf",
+        "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+    ])
+    .args(video_args);
+
+    if include_audio {
+        cmd.args(["-c:a", "aac", "-b:a", "160k"]);
+    }
+
+    cmd.args(["-movflags", "+faststart", "-f", "mp4"]).arg(output);
+
+    let result = cmd.output().await;
+    match result {
+        Ok(out) if out.status.success() => {
+            let valid = tokio::fs::metadata(output)
+                .await
+                .is_ok_and(|meta| meta.is_file() && meta.len() > 0);
+            if valid {
+                Ok(())
+            } else {
+                let _ = tokio::fs::remove_file(output).await;
+                Err("ffmpeg produced an empty output file".to_string())
+            }
+        }
+        Ok(out) => {
+            let _ = tokio::fs::remove_file(output).await;
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            Err(if stderr.is_empty() {
+                format!("ffmpeg exited with status {}", out.status)
+            } else {
+                stderr
+            })
+        }
+        Err(err) => {
+            let _ = tokio::fs::remove_file(output).await;
+            Err(err.to_string())
+        }
+    }
 }
 
 /// Copies a user-selected image or video into the managed `$APPDATA/wallpapers`
@@ -197,12 +445,23 @@ pub async fn import_lively_wallpaper<R: Runtime>(
     tokio::fs::copy(&source, &dest).await?;
 
     let canonical_dest = canonicalize_async(dest).await?;
-    build_asset_payload(&app_handle, &canonical_dest, display_name, kind)
+    let needs_transcode = if kind == LivelyWallpaperKind::Video {
+        detect_needs_transcode_async(canonical_dest.clone(), ext).await
+    } else {
+        false
+    };
+    build_asset_payload(
+        &app_handle,
+        &canonical_dest,
+        display_name,
+        kind,
+        needs_transcode,
+    )
 }
 
 /// Validates that a previously saved wallpaper still resides inside the managed
 /// `$APPDATA/wallpapers` directory, re-registers its asset scope, and returns
-/// its current `asset://` / `http://asset.localhost` URL (or `None` if removed).
+/// its current `wallpaper://` URL (or `None` if removed).
 #[tauri::command]
 pub async fn resolve_lively_wallpaper<R: Runtime>(
     app_handle: AppHandle<R>,
@@ -232,7 +491,7 @@ pub async fn resolve_lively_wallpaper<R: Runtime>(
         return Ok(None);
     }
 
-    let Ok((_, kind)) = classify_wallpaper_extension(&canonical_file) else {
+    let Ok((ext, kind)) = classify_wallpaper_extension(&canonical_file) else {
         return Ok(None);
     };
 
@@ -242,10 +501,194 @@ pub async fn resolve_lively_wallpaper<R: Runtime>(
         .and_then(|name| name.to_str())
         .unwrap_or("wallpaper")
         .to_string();
+    let needs_transcode = if kind == LivelyWallpaperKind::Video {
+        detect_needs_transcode_async(canonical_file.clone(), ext).await
+    } else {
+        false
+    };
 
-    let payload =
-        build_asset_payload(&app_handle, &canonical_file, file_name, kind)?;
+    let payload = build_asset_payload(
+        &app_handle,
+        &canonical_file,
+        file_name,
+        kind,
+        needs_transcode,
+    )?;
     Ok(Some(payload))
+}
+
+/// Transcodes an HEVC/H.265 or MKV managed wallpaper video into a
+/// WebView2-compatible H.264/AAC MP4 inside `$APPDATA/wallpapers`.
+#[tauri::command]
+pub async fn transcode_wallpaper_video<R: Runtime>(
+    app_handle: AppHandle<R>,
+    file_path: String,
+    file_name: Option<String>,
+) -> Result<LivelyWallpaperAsset> {
+    if file_path.trim().is_empty() {
+        return Err(io_invalid("Empty wallpaper file path").into());
+    }
+
+    let dir = wallpapers_dir(&app_handle).await?;
+    let canonical_dir = canonicalize_async(dir.clone()).await?;
+    let canonical_file = canonicalize_async(PathBuf::from(&file_path)).await?;
+    if !canonical_file.starts_with(&canonical_dir) {
+        return Err(io_invalid(
+            "Wallpaper file must reside inside managed wallpapers directory",
+        )
+        .into());
+    }
+
+    let metadata = tokio::fs::metadata(&canonical_file).await?;
+    if !metadata.is_file() {
+        return Err(io_invalid("Wallpaper path is not a regular file").into());
+    }
+
+    let (_, kind) = classify_wallpaper_extension(&canonical_file)?;
+    if kind != LivelyWallpaperKind::Video {
+        return Err(io_invalid("Only video wallpapers can be transcoded").into());
+    }
+
+    let ffmpeg = tokio::task::spawn_blocking(find_ffmpeg)
+        .await
+        .map_err(io_other)?
+        .ok_or_else(|| {
+            io_other("WALLPAPER_FFMPEG_NOT_FOUND: ffmpeg executable not found")
+        })?;
+
+    let tmp_dest = canonical_dir
+        .join(format!(".transcode-{}.mp4.tmp", uuid::Uuid::new_v4()));
+
+    let profiles: &[&[&str]] = &[
+        #[cfg(windows)]
+        &[
+            "-c:v",
+            "h264_nvenc",
+            "-preset",
+            "p4",
+            "-cq",
+            "20",
+            "-pix_fmt",
+            "yuv420p",
+        ],
+        #[cfg(windows)]
+        &[
+            "-c:v",
+            "h264_amf",
+            "-quality",
+            "speed",
+            "-rc",
+            "cqp",
+            "-qp_i",
+            "20",
+            "-qp_p",
+            "20",
+            "-pix_fmt",
+            "yuv420p",
+        ],
+        #[cfg(windows)]
+        &[
+            "-c:v",
+            "h264_qsv",
+            "-preset",
+            "veryfast",
+            "-global_quality",
+            "20",
+            "-pix_fmt",
+            "yuv420p",
+        ],
+        &[
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "20",
+            "-pix_fmt",
+            "yuv420p",
+        ],
+    ];
+
+    let mut last_error = String::new();
+    let mut succeeded = false;
+    for video_args in profiles {
+        match run_ffmpeg_transcode(
+            &ffmpeg,
+            &canonical_file,
+            &tmp_dest,
+            video_args,
+            true,
+        )
+        .await
+        {
+            Ok(()) => {
+                succeeded = true;
+                break;
+            }
+            Err(err) => {
+                last_error = err;
+            }
+        }
+    }
+
+    if !succeeded {
+        let software_profile = profiles[profiles.len() - 1];
+        match run_ffmpeg_transcode(
+            &ffmpeg,
+            &canonical_file,
+            &tmp_dest,
+            software_profile,
+            false,
+        )
+        .await
+        {
+            Ok(()) => {
+                succeeded = true;
+            }
+            Err(err) => {
+                last_error = err;
+            }
+        }
+    }
+
+    if !succeeded {
+        let _ = tokio::fs::remove_file(&tmp_dest).await;
+        return Err(io_other(format!(
+            "Failed to transcode wallpaper video: {last_error}"
+        ))
+        .into());
+    }
+
+    let final_dest = canonical_dir
+        .join(format!("wallpaper-{}.mp4", uuid::Uuid::new_v4()));
+    if let Err(err) = tokio::fs::rename(&tmp_dest, &final_dest).await {
+        let _ = tokio::fs::remove_file(&tmp_dest).await;
+        return Err(err.into());
+    }
+
+    let canonical_dest = canonicalize_async(final_dest).await?;
+    allow_wallpaper_directory(&app_handle, &dir, Some(&canonical_dir));
+
+    let display_name = file_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            canonical_file
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "wallpaper.mp4".to_string());
+
+    build_asset_payload(
+        &app_handle,
+        &canonical_dest,
+        display_name,
+        LivelyWallpaperKind::Video,
+        false,
+    )
 }
 
 /// Removes unreferenced managed wallpaper files from `$APPDATA/wallpapers` after
@@ -311,6 +754,7 @@ pub fn init<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
         .invoke_handler(tauri::generate_handler![
             import_lively_wallpaper,
             resolve_lively_wallpaper,
+            transcode_wallpaper_video,
             cleanup_lively_wallpapers,
         ])
         .build()

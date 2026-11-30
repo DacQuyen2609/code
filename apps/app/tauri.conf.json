@@ -84,7 +84,8 @@
 				"minWidth": 1100,
 				"visible": true,
 				"zoomHotkeysEnabled": false,
-				"decorations": false
+				"decorations": false,
+				"additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --enable-features=PlatformHEVCDecoderSupport"
 			}
 		],
 		"security": {

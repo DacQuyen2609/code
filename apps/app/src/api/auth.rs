@@ -101,7 +101,7 @@ async fn sign_in<R: Runtime>(
         window.close()?;
     }
 
-    let window = tauri::WebviewWindowBuilder::new(
+    let signin_builder = tauri::WebviewWindowBuilder::new(
         app,
         "signin",
         tauri::WebviewUrl::External(
@@ -115,8 +115,13 @@ async fn sign_in<R: Runtime>(
     .min_inner_size(500.0, 500.0)
     .inner_size(1000.0, 700.0)
     .focused(true)
-    .center()
-    .build()?;
+    .center();
+    #[cfg(windows)]
+    let signin_builder = signin_builder.additional_browser_args(
+        crate::api::wallpaper::WINDOWS_WEBVIEW_BROWSER_ARGS,
+    );
+
+    let window = signin_builder.build()?;
 
     window.request_user_attention(Some(UserAttentionType::Critical))?;
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
 	ImageIcon,
+	SpinnerIcon,
 	TrashIcon,
 	UploadIcon,
 	VideoIcon,
@@ -75,7 +76,7 @@ const messages = defineMessages({
 	},
 	emptyHint: {
 		id: 'app.appearance-settings.lively-wallpaper.empty-hint',
-		defaultMessage: 'Supports PNG, JPG, WEBP, GIF, MP4, WEBM, and MOV files.',
+		defaultMessage: 'Supports PNG, JPG, WEBP, GIF, MP4, WEBM, MOV, and MKV files.',
 	},
 	kindImage: {
 		id: 'app.appearance-settings.lively-wallpaper.kind-image',
@@ -84,6 +85,10 @@ const messages = defineMessages({
 	kindVideo: {
 		id: 'app.appearance-settings.lively-wallpaper.kind-video',
 		defaultMessage: 'Video wallpaper',
+	},
+	optimizingVideo: {
+		id: 'app.appearance-settings.lively-wallpaper.optimizing-video',
+		defaultMessage: 'Optimizing HEVC video for playback...',
 	},
 	brightnessLabel: {
 		id: 'app.appearance-settings.lively-wallpaper.brightness',
@@ -105,6 +110,16 @@ const messages = defineMessages({
 		id: 'app.appearance-settings.lively-wallpaper.import-failed',
 		defaultMessage: 'Could not import the selected file. Please choose a valid image or video.',
 	},
+	videoFfmpegMissing: {
+		id: 'app.appearance-settings.lively-wallpaper.video-ffmpeg-missing',
+		defaultMessage:
+			'This video uses HEVC/H.265 and needs optimization to play. Install FFmpeg (winget install Gyan.FFmpeg) or install Windows HEVC Video Extensions, then select the file again.',
+	},
+	videoTranscodeFailed: {
+		id: 'app.appearance-settings.lively-wallpaper.video-transcode-failed',
+		defaultMessage:
+			'Could not optimize this video automatically. Try installing Windows HEVC Video Extensions or converting it to H.264 MP4.',
+	},
 	videoCodecUnsupported: {
 		id: 'app.appearance-settings.lively-wallpaper.video-codec-unsupported',
 		defaultMessage:
@@ -120,14 +135,26 @@ const messages = defineMessages({
 const hasMedia = computed(() => Boolean(props.modelValue.filePath && props.modelValue.kind))
 const isVideo = computed(() => props.modelValue.kind === 'video')
 const isMuted = computed(() => props.modelValue.muted || props.modelValue.volume <= 0)
+const isTranscodingCurrent = computed(
+	() =>
+		Boolean(props.modelValue.filePath) &&
+		livelyWallpaper.transcoding &&
+		livelyWallpaper.transcodingFilePath === props.modelValue.filePath,
+)
 const previewAssetUrl = computed(() => livelyWallpaper.getAssetUrl(props.modelValue.filePath))
 
 const playbackErrorMessage = computed(() => {
 	if (importError.value) return importError.value
-	if (!hasMedia.value || !isVideo.value) return null
+	if (!hasMedia.value || !isVideo.value || isTranscodingCurrent.value) return null
 
 	const previewCode = previewVideoErrorCode.value
 	const backgroundCode = livelyWallpaper.mediaError
+	if (backgroundCode === 'ffmpeg-missing') {
+		return formatMessage(messages.videoFfmpegMissing)
+	}
+	if (backgroundCode === 'transcode-failed') {
+		return formatMessage(messages.videoTranscodeFailed)
+	}
 	if (previewCode === 3 || previewCode === 4 || backgroundCode === 'codec') {
 		return formatMessage(messages.videoCodecUnsupported)
 	}
@@ -142,9 +169,24 @@ watch(previewAssetUrl, () => {
 })
 
 watch(
-	[previewVideoEl, previewAssetUrl, isVideo],
-	([video, url, videoMode]) => {
-		if (!video || !url || !videoMode) return
+	() => livelyWallpaper.lastTranscoded,
+	(last) => {
+		if (!last || isUnmounted) return
+		if (props.modelValue.filePath === last.fromPath) {
+			previewVideoErrorCode.value = null
+			updateConfig({
+				filePath: last.asset.filePath,
+				fileName: props.modelValue.fileName || last.asset.fileName,
+				kind: 'video',
+			})
+		}
+	},
+)
+
+watch(
+	[previewVideoEl, previewAssetUrl, isVideo, isTranscodingCurrent],
+	([video, url, videoMode, transcodingNow]) => {
+		if (!video || !url || !videoMode || transcodingNow) return
 		video.muted = true
 		video.volume = 0
 		video.load()
@@ -153,18 +195,29 @@ watch(
 	{ immediate: true },
 )
 
-function handlePreviewVideoReady(): void {
+function handlePreviewVideoReady(event: Event): void {
+	const target = event.target as HTMLVideoElement | null
+	if (target && (target.videoWidth === 0 || target.videoHeight === 0)) {
+		void livelyWallpaper.ensurePlayableVideo(props.modelValue.filePath, props.modelValue.fileName)
+		return
+	}
 	previewVideoErrorCode.value = null
 }
 
 function handlePreviewVideoError(event: Event): void {
 	const target = event.target as HTMLVideoElement | null
-	previewVideoErrorCode.value = target?.error?.code ?? 4
+	const code = target?.error?.code ?? 4
 	console.error('Failed to play preview lively video:', {
-		code: target?.error?.code,
+		code,
 		message: target?.error?.message,
 		src: previewAssetUrl.value,
 	})
+	if ((code === 3 || code === 4) && props.modelValue.filePath) {
+		previewVideoErrorCode.value = code
+		void livelyWallpaper.ensurePlayableVideo(props.modelValue.filePath, props.modelValue.fileName)
+		return
+	}
+	previewVideoErrorCode.value = code
 }
 
 function updateConfig(patch: Partial<LivelyWallpaperConfig>): void {
@@ -196,6 +249,9 @@ async function selectWallpaperMedia(): Promise<void> {
 			volume: imported.kind === 'video' ? props.modelValue.volume : 0,
 			muted: imported.kind === 'video' ? props.modelValue.muted : true,
 		})
+		if (imported.kind === 'video' && imported.filePath.toLowerCase().endsWith('.mkv')) {
+			void livelyWallpaper.ensurePlayableVideo(imported.filePath, imported.fileName)
+		}
 	} catch (err) {
 		if (!isUnmounted && epoch === pickEpoch) {
 			console.error('Failed to import lively wallpaper:', err)
@@ -263,15 +319,20 @@ function toggleMute(): void {
 		</div>
 
 		<div
-			class="mt-4 flex flex-col gap-4 rounded-xl border border-solid border-surface-4 bg-surface-2 p-4"
+			class="lively-wallpaper-card mt-4 flex flex-col gap-4 rounded-xl border border-solid border-surface-4 bg-surface-2 p-4"
 		>
 			<div class="flex flex-wrap items-center justify-between gap-3">
 				<div class="flex min-w-0 items-center gap-3">
 					<div
-						class="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-solid border-surface-4 bg-surface-3 text-secondary"
+						class="lively-wallpaper-thumb flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-solid border-surface-4 bg-surface-3 text-secondary"
 					>
+						<SpinnerIcon
+							v-if="isTranscodingCurrent"
+							class="h-5 w-5 animate-spin text-brand"
+							aria-hidden="true"
+						/>
 						<img
-							v-if="hasMedia && modelValue.kind === 'image' && previewAssetUrl"
+							v-else-if="hasMedia && modelValue.kind === 'image' && previewAssetUrl"
 							:src="previewAssetUrl"
 							alt=""
 							class="h-full w-full object-cover"
@@ -334,7 +395,17 @@ function toggleMute(): void {
 				</div>
 			</div>
 
-			<p v-if="playbackErrorMessage" class="m-0 text-sm text-red" role="alert">
+			<div
+				v-if="isTranscodingCurrent"
+				class="flex items-center gap-2 text-sm text-secondary"
+				role="status"
+				aria-live="polite"
+			>
+				<SpinnerIcon class="h-4 w-4 shrink-0 animate-spin text-brand" aria-hidden="true" />
+				<span>{{ formatMessage(messages.optimizingVideo) }}</span>
+			</div>
+
+			<p v-else-if="playbackErrorMessage" class="m-0 text-sm text-red" role="alert">
 				{{ playbackErrorMessage }}
 			</p>
 

@@ -7,6 +7,7 @@ export interface LivelyWallpaperAsset {
 	assetUrl: string
 	fileName: string
 	kind: LivelyWallpaperKind
+	needsTranscode?: boolean
 }
 
 export function convertWallpaperFileSrc(filePath: string): string {
@@ -26,6 +27,16 @@ export function importLivelyWallpaper(sourcePath: string): Promise<LivelyWallpap
 export function resolveLivelyWallpaper(filePath: string): Promise<LivelyWallpaperAsset | null> {
 	return invoke<LivelyWallpaperAsset | null>('plugin:wallpaper|resolve_lively_wallpaper', {
 		filePath,
+	})
+}
+
+export function transcodeWallpaperVideo(
+	filePath: string,
+	fileName?: string | null,
+): Promise<LivelyWallpaperAsset> {
+	return invoke<LivelyWallpaperAsset>('plugin:wallpaper|transcode_wallpaper_video', {
+		filePath,
+		fileName: fileName ?? null,
 	})
 }
 

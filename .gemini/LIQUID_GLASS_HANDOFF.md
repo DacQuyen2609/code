@@ -2,8 +2,8 @@
 
 ## Current State
 - **Git Branch:** `ui-liquid-glass`
-- **Base Commit:** `1d0aac58b5f22a00d921e9b68db574ea82ede8cb`
-- **Phase:** Phase 6 + Bugfix Pass (Optical Liquid Glass Overhaul + Lively Wallpaper + Block ADS + WebView2 Bugfixes) — **Complete** (verified and reviewed).
+- **Base Commit:** `26cff4cc8fc445a9f66589853c88e9fc1818cada`
+- **Phase:** Phase 6 + Bugfix Pass + HEVC Auto-Transcode / Discover Perf / Complete Liquid Glass Sweep — **Complete** (verified builds and checks).
 - **Plan / Spec Artifact:** [`.gemini/LIQUID_GLASS_PLAN.md`](.gemini/LIQUID_GLASS_PLAN.md)
 
 ## Completed Tasks
@@ -44,6 +44,20 @@
   - Locked `.app-contents` (`grid-template-rows: minmax(0, 1fr)`) and `.app-viewport` (`min-height: 0`) in `apps/app-frontend/src/App.vue` + added `min-h-0` on `.app-sidebar` (`apps/app-frontend/src/app/shell/sidebar/index.vue`) so sidebar content cannot stretch `.app-viewport` past window bounds.
   - Updated `apps/app-frontend/src/pages/Screenshots.vue`, `apps/app-frontend/src/components/ui/screenshots-page/index.vue`, and `apps/app-frontend/src/platform/adapters/hosting/servers-page.vue` to use responsive `min-height: 100%; height: auto;` centering across compact and maximized window sizes without modifying `packages/ui` or `apps/frontend`.
 
+## Completed Polish & HEVC Support Pass (After `26cff4cc8`)
+- **Upgrade 1 — Automatic HEVC / H.265 & MKV Video Wallpaper Support:**
+  - **Layer 1 (Native WebView2 HEVC Flag):** Added `"additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --enable-features=PlatformHEVCDecoderSupport"` to `apps/app/tauri.conf.json` `main` window and synchronized `crate::api::wallpaper::WINDOWS_WEBVIEW_BROWSER_ARGS` on Windows for `ads-window` (`apps/app/src/api/ads.rs`) and `signin` (`apps/app/src/api/auth.rs`) so all WebViews sharing the default data directory match cleanly.
+  - **Layer 2 (Rust Backend `ffmpeg` Transcode Fallback):** Extended `apps/app/src/api/wallpaper.rs` + `apps/app/build.rs`: accepted `.mkv` (`video/x-matroska`), added ISO BMFF HEVC box inspection (`detect_needs_transcode` scanning head/tail 512 KiB windows for `hvc1`/`hev1`/`hvcC`/`dvh1`/`dvhe`), added `find_ffmpeg()` (checking `PATH` plus WinGet `Links`/`Packages`, Chocolatey, Scoop, `C:\ffmpeg\bin`, `Program Files\ffmpeg\bin`), and implemented `transcode_wallpaper_video` (`CREATE_NO_WINDOW`, hardware-encoder trial chain `h264_nvenc` / `h264_amf` / `h264_qsv` with `libx264 -preset veryfast -crf 20 -pix_fmt yuv420p -movflags +faststart` fallback and video-only audio retry, atomic rename inside `$APPDATA/wallpapers/`).
+  - **Frontend Auto-Transcode Flow:** Added `mkv` to `pickWallpaperFile` (`apps/app-frontend/src/platform/dialogs.ts`), exposed `transcodeWallpaperVideo` (`apps/app-frontend/src/platform/wallpaper.ts`), added deduplicated `ensurePlayableVideo` + `needsTranscode` state in `use-lively-wallpaper.ts`, added silent-black-frame (`videoWidth === 0`) + `@error` + 1.5s watchdog auto-transcoding in `lively-wallpaper.vue`, added inline `"Optimizing HEVC video for playback..."` status + actionable `ffmpeg` / Windows HEVC Video Extensions error messages in `lively-wallpaper-settings.vue` (`apps/app-frontend/src/locales/en-US/index.json`), and kept `appearance-settings.vue` `current.wallpaperFilePath` synced on background auto-transcode.
+- **Upgrade 2 — Eliminate `Discover content` Tab-Switch Animation Stutter:**
+  - Refactored `apps/app-frontend/src/app/shell/liquid-glass-motion/nav-lens.vue` to trigger GPU-only `translate3d`/`scale` sliding immediately on capture-phase click intent (`a.nav-button[href]:not(.disabled)`), cache relative `offsetLeft`/`offsetTop`/`offsetWidth`/`offsetHeight` per button (eliminating synchronous `getBoundingClientRect()` reflow during `<Suspense>` route mounting), narrow `MutationObserver` to `childList` only, and coalesce syncs via `requestAnimationFrame`.
+  - Updated `apps/app-frontend/src/app/shell/liquid-glass-motion/use-pointer-sheen.ts` to cache `activeRect` between frames inside the same surface, clear/invalidate immediately on capture-phase scroll/resize, and cover onboarding buttons, news cards, and the Hosting `Learn more` pill.
+  - Added `contain: layout style; content-visibility: auto; contain-intrinsic-block-size: auto 140px;` on `.project-card-container` and stripped `transition-all` / `hover:brightness-125` on Discover sidebar filter options & radio controls in `apps/app-frontend/src/assets/stylesheets/liquid-glass.scss`.
+- **Upgrade 3 — Complete Unified Liquid Glass UI Sweep:**
+  - Upgraded `--lg-outlined-bg` and added `--lg-red-pill-bg` / `--lg-red-pill-shadow` tokens across Dark, Light, OLED, and Retro modes (plus `--lg-outlined-bg` opaque fallback).
+  - Normalized `[data-button]` active press scaling (`--tw-scale-x: 1; --tw-scale-y: 1; scale: 0.96;`), removed muddy hover brightness filters, upgraded `.button-frame--outlined` into luminous neutral / brand-emerald (`+ Install`, overriding Tailwind `!shadow-[inset_0_0_0_1px_var(--color-brand)]`) / ruby-destructive (`Clear`) Liquid Glass pills with 4-mode Light/Retro contrast overrides.
+  - Styled Topbar Back/Forward `< >` buttons (`!border-surface-4`), `No instances running` capsule action buttons, bottom-left rail `[data-button].button-frame--quiet`, Right Sidebar `Playing as` (`AccountsCard` `[data-button].!bg-button-bg`), `Getting started` (`OnboardingChecklist` accordion + step pills), `News` cards (`NewsArticleCard`), Lively Wallpaper Settings card & `@modrinth/ui` `Slider` track/fill/thumb, Discover Pagination pills & ellipsis button, `DropdownFilterBar` `.group/filter-menu-button.bg-surface-4` rows, and Hosting `Learn more ->` pill.
+
 ## Remaining Tasks
 - None (ready for user interactive verification in `pnpm app:dev`).
 
@@ -51,6 +65,7 @@
 - `apps/app/build.rs`
 - `apps/app/capabilities/plugins.json`
 - `apps/app/src/api/ads.rs`
+- `apps/app/src/api/auth.rs`
 - `apps/app/src/api/mod.rs`
 - `apps/app/src/api/wallpaper.rs`
 - `apps/app/src/main.rs`
@@ -87,17 +102,16 @@
 - `.gemini/LIQUID_GLASS_HANDOFF.md`
 
 ## Verification Results (Post-Final-Edit)
-- `cargo check -p theseus_gui --features export-app-events` → **PASS** (`CARGO_EXIT=0`, finished `dev` profile in `36.39s` clean build / `1.26s` final re-check, `0` errors/warnings).
-- `npx --yes pnpm@12.11.2 --filter @modrinth/app-frontend intl:extract` → **PASS** (`INTL_EXIT=0`).
-- `npx --yes pnpm@12.11.2 prepr:frontend:app` → **PASS** (`PREPR_EXIT=0`, `11 successful, 11 total`, `7 cached`, `Time: 34.5s`; `@modrinth/app-frontend:fix`: `0` ESLint errors, `12` pre-existing warnings in untouched files).
-- `npx --yes pnpm@12.11.2 exec turbo run build --filter=@modrinth/app-frontend` → **PASS** (`BUILD_EXIT=0`, `3 successful, 3 total`, `0 cached`, `Time: 28.967s`; `@modrinth/app-frontend:build`: `vue-tsc --noEmit && vite build` built in `11.99s`).
-- `npx --yes pnpm@12.11.2 --filter @modrinth/app-frontend exec sass --no-source-map src/assets/stylesheets/liquid-glass.scss "$env:TEMP\lg-bugfixes.css"` + CSS AST scan → **PASS** (`SASS_EXIT=0`, `UNSCOPED=0`, `GLUED=0`, `LG_DEFS=82`, `UNUSED_DEFS=[]`).
-- `apps/app-frontend/dist/theme-boot.js` verified present (`21` lines, hydrates both `uiTheme` and `hasWallpaper`).
-- Scope guard (`git diff 6b364c8c5`) → `0` changes in `apps/frontend` or `packages/ui`, and `show_window` / `ensure_window_visible_windows` intact in `apps/app/src/main.rs` and `apps/app-frontend/src/App.vue`.
+- `cargo check -p theseus_gui --features export-app-events` → **PASS** (`0` exit code, finished `dev` profile in `38.18s`, `0` errors/warnings).
+- `npx --yes pnpm@12.11.2 --filter @modrinth/app-frontend run intl:extract` → **PASS** (`0` exit code).
+- `npx --yes pnpm@12.11.2 prepr:frontend:app` → **PASS** (`0` exit code, `11 successful, 11 total`, `7 cached`, `Time: 28.368s`; `@modrinth/app-frontend:fix`: `0` ESLint errors, `12` pre-existing warnings in untouched files).
+- `npx --yes pnpm@12.11.2 exec turbo run build --filter=@modrinth/app-frontend` → **PASS** (`0` exit code, `3 successful, 3 total`, `0 cached`, `Time: 22.349s`; `vite v8.0.3` built in `10.23s`).
+- `sass.compile('apps/app-frontend/src/assets/stylesheets/liquid-glass.scss')` + selector/token audit → **PASS** (`CSS_BYTES: 150411`, `DEFS: 84 REFS: 84`, `UNUSED_DEFS: []`, `UNDEFINED_REFS: []`, `TRANSITION_ALL: []`, `UNSCOPED: 0`, `GLUED: 0`).
+- Scope & preservation guard (`git diff --name-only 26cff4cc8`) → `0` changes in `apps/frontend` or `packages/ui`; `show_window` / `ensure_window_visible_windows` in `apps/app/src/main.rs` + `App.vue` and `grid-template-rows: minmax(0, 1fr)` centering fix remain intact.
 
 ## Next Step (Interactive Verification)
-1. Run `pnpm app:dev` (with `.env` in `packages/app-lib/` and `JAVA_HOME` set) to test the 3 fixes live on Windows Edge WebView2:
-   - Select `.mp4`/`.webm`/`.mov` in **Settings → Appearance → Lively Wallpaper** and verify both the thumbnail preview and app background play smoothly with working Brightness/Blur/Video audio sliders (or clear codec error if unsupported).
-   - Switch between vertical sidebar tabs (`Home`, `Discover`, `Skins`, `Screenshots`, `Hosting`) in `Liquid Glass` mode and confirm smooth sliding lens motion without any dark/black flash.
-   - Open **Hosting** and **Screenshots** (empty state) in both windowed (`1100x700`) and maximized/fullscreen modes to verify balanced vertical/horizontal centering without clipping.
-2. Optionally review `apps/app/tauri.conf.json` `"visible": true` before final PR if hidden-until-mounted startup is preferred (`show_window` + `ensure_window_visible_windows` remain intact).
+1. Run `pnpm app:dev` (with `.env` in `packages/app-lib/` and `JAVA_HOME` set) on Windows to verify interactively:
+   - Select `.mp4`/`.mov`/`.mkv`/`.webm` including HEVC/H.265 (e.g., `furina-bg.mp4`) in **Settings → Appearance → Lively Wallpaper**; confirm inline `"Optimizing HEVC video for playback..."` shows when transcoding and video autoplays smoothly in both preview and background (or shows actionable FFmpeg/HEVC guidance if `ffmpeg` is absent).
+   - Switch from `Home`, `Hosting`, or `Screenshots` into **Discover content** in `Liquid Glass` mode and verify immediate smooth sliding on the left nav lens with 60fps route transition and scrolling.
+   - Visually inspect all upgraded controls across **Dark**, **Light**, **OLED**, and **Retro** modes (Lively Wallpaper card + sliders, Discover `+ Install` / Search / Dropdowns / Pagination / Tags, Library & Hosting buttons, Topbar `< >` & `No instances running`, Right Sidebar `Getting started` / `Playing as` / `News`).
+   - Switch back to `Default` theme (with no wallpaper active) to confirm 100% unchanged visual appearance.

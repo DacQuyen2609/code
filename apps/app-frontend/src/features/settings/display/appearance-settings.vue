@@ -223,6 +223,17 @@ watch(
 const currentWallpaperConfig = computed(() => toWallpaperConfig(current.value))
 const savedWallpaperConfig = computed(() => toWallpaperConfig(saved.value))
 
+watch(
+	() => livelyWallpaper.lastTranscoded,
+	(last) => {
+		if (!last) return
+		if (current.value.wallpaperFilePath === last.fromPath) {
+			current.value.wallpaperFilePath = last.asset.filePath
+			current.value.wallpaperKind = last.asset.kind
+		}
+	},
+)
+
 function updateWallpaperConfig(next: LivelyWallpaperConfig): void {
 	current.value.wallpaperFilePath = next.filePath
 	current.value.wallpaperFileName = next.fileName

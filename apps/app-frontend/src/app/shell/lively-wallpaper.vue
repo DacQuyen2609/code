@@ -11,6 +11,7 @@ const isWindowPaused = ref(false)
 let unlistenResized: (() => void) | null = null
 let unlistenFocus: (() => void) | null = null
 let removeGestureListeners: (() => void) | null = null
+let transcodeWatchdogTimer: ReturnType<typeof setTimeout> | null = null
 let isDisposed = false
 let playbackSyncGeneration = 0
 let loadedVideoUrl: string | null = null
@@ -77,12 +78,87 @@ function registerGestureAudioUnlock(video: HTMLVideoElement): void {
 	}
 }
 
-function handleVideoLoaded(): void {
+function clearTranscodeWatchdog(): void {
+	if (transcodeWatchdogTimer !== null) {
+		clearTimeout(transcodeWatchdogTimer)
+		transcodeWatchdogTimer = null
+	}
+}
+
+function triggerAutoTranscode(filePath: string | null): boolean {
+	if (isDisposed || !filePath || wallpaper.active.kind !== 'video') {
+		return false
+	}
+	const fileName = wallpaper.active.fileName
+	void wallpaper.ensurePlayableVideo(filePath, fileName).then((asset) => {
+		if (!asset && !isDisposed && wallpaper.active.filePath === filePath && !wallpaper.mediaError) {
+			wallpaper.setMediaError('codec')
+		}
+	})
+	return true
+}
+
+function scheduleTranscodeWatchdog(filePath: string | null, assetUrl: string | null): void {
+	clearTranscodeWatchdog()
+	if (
+		isDisposed ||
+		!filePath ||
+		!assetUrl ||
+		wallpaper.active.kind !== 'video' ||
+		!wallpaper.needsTranscode(filePath)
+	) {
+		return
+	}
+
+	transcodeWatchdogTimer = setTimeout(() => {
+		transcodeWatchdogTimer = null
+		if (
+			isDisposed ||
+			wallpaper.active.kind !== 'video' ||
+			wallpaper.active.filePath !== filePath ||
+			wallpaper.activeAssetUrl !== assetUrl
+		) {
+			return
+		}
+		const video = videoEl.value
+		if (
+			!video ||
+			video.videoWidth === 0 ||
+			video.videoHeight === 0 ||
+			(video.error && (video.error.code === 3 || video.error.code === 4))
+		) {
+			triggerAutoTranscode(filePath)
+		}
+	}, 1500)
+}
+
+function handleVideoMetadata(event: Event): void {
+	const target = event.target as HTMLVideoElement | null
+	if (!target) return
+	if (target.videoWidth > 0 && target.videoHeight > 0) {
+		clearTranscodeWatchdog()
+		return
+	}
+	if (target.readyState >= 2) {
+		clearTranscodeWatchdog()
+		triggerAutoTranscode(wallpaper.active.filePath)
+	}
+}
+
+function handleVideoLoaded(event: Event): void {
+	const target = event.target as HTMLVideoElement | null
+	if (target && (target.videoWidth === 0 || target.videoHeight === 0)) {
+		clearTranscodeWatchdog()
+		triggerAutoTranscode(wallpaper.active.filePath)
+		return
+	}
+	clearTranscodeWatchdog()
 	wallpaper.setMediaError(null)
 	void syncVideoPlayback()
 }
 
 function handleVideoError(event: Event): void {
+	clearTranscodeWatchdog()
 	const target = event.target as HTMLVideoElement | null
 	const code = target?.error?.code
 	console.error('Failed to play background lively video:', {
@@ -91,7 +167,9 @@ function handleVideoError(event: Event): void {
 		src: wallpaper.activeAssetUrl,
 	})
 	if (code === 3 || code === 4) {
-		wallpaper.setMediaError('codec')
+		if (!triggerAutoTranscode(wallpaper.active.filePath)) {
+			wallpaper.setMediaError('codec')
+		}
 	} else if (code === 2) {
 		wallpaper.setMediaError('network')
 	} else {
@@ -103,8 +181,10 @@ async function syncVideoPlayback(): Promise<void> {
 	const generation = ++playbackSyncGeneration
 	const video = videoEl.value
 	const assetUrl = wallpaper.activeAssetUrl
+	const filePath = wallpaper.active.filePath
 	if (!video || wallpaper.active.kind !== 'video' || !assetUrl || isDisposed) {
 		loadedVideoUrl = null
+		clearTranscodeWatchdog()
 		clearGestureUnlock()
 		return
 	}
@@ -115,7 +195,13 @@ async function syncVideoPlayback(): Promise<void> {
 	if (loadedVideoUrl !== assetUrl) {
 		loadedVideoUrl = assetUrl
 		wallpaper.setMediaError(null)
+		if (filePath?.toLowerCase().endsWith('.mkv')) {
+			clearTranscodeWatchdog()
+			triggerAutoTranscode(filePath)
+			return
+		}
 		video.load()
+		scheduleTranscodeWatchdog(filePath, assetUrl)
 	}
 
 	if (isWindowPaused.value) {
@@ -224,6 +310,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
 	isDisposed = true
 	playbackSyncGeneration += 1
+	clearTranscodeWatchdog()
 	document.removeEventListener('visibilitychange', handleVisibilityChange)
 	unlistenResized?.()
 	unlistenResized = null
@@ -260,6 +347,7 @@ onBeforeUnmount(() => {
 			preload="auto"
 			class="lively-wallpaper-media"
 			:style="mediaStyle"
+			@loadedmetadata="handleVideoMetadata"
 			@loadeddata="handleVideoLoaded"
 			@canplay="handleVideoLoaded"
 			@error="handleVideoError"

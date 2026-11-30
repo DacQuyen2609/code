@@ -11,6 +11,9 @@ const INTERACTIVE_GLASS_SELECTOR = [
 	'[data-library-instance-card]',
 	'.skin-button',
 	'.project-card-container > div.border-surface-4.bg-surface-3.rounded-2xl',
+	'.app-sidebar button.rounded-xl.border-button-border.bg-button-bg',
+	'.app-sidebar a.group:has(> article > img.aspect-video)',
+	".app-viewport a[href='https://modrinth.com/hosting'].flex.items-center.gap-1",
 ].join(', ')
 
 const DISABLED_GLASS_SELECTOR =
@@ -31,6 +34,7 @@ export function useLiquidGlassPointerSheen(enabled: Ref<boolean>): void {
 
 	const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
 	let activeElement: HTMLElement | null = null
+	let activeRect: DOMRect | null = null
 	let rafId = 0
 	let pendingTarget: EventTarget | null = null
 	let pendingX = 0
@@ -38,6 +42,7 @@ export function useLiquidGlassPointerSheen(enabled: Ref<boolean>): void {
 	let listenersAttached = false
 
 	function clearActiveElement() {
+		activeRect = null
 		if (!activeElement) return
 		delete activeElement.dataset.lgHover
 		activeElement.style.removeProperty('--mx')
@@ -62,12 +67,14 @@ export function useLiquidGlassPointerSheen(enabled: Ref<boolean>): void {
 			clearActiveElement()
 		}
 
-		const rect = candidate.getBoundingClientRect()
+		const rect =
+			candidate === activeElement && activeRect ? activeRect : candidate.getBoundingClientRect()
 		if (rect.width <= 0 || rect.height <= 0) {
 			clearActiveElement()
 			return
 		}
 
+		activeRect = rect
 		const mx = clampPercent(((pendingX - rect.left) / rect.width) * 100)
 		const my = clampPercent(((pendingY - rect.top) / rect.height) * 100)
 
@@ -86,6 +93,11 @@ export function useLiquidGlassPointerSheen(enabled: Ref<boolean>): void {
 		}
 	}
 
+	function onScrollOrResize() {
+		if (!activeElement && !rafId && !activeRect) return
+		onPointerReset()
+	}
+
 	function onPointerReset() {
 		if (rafId) {
 			window.cancelAnimationFrame(rafId)
@@ -102,11 +114,15 @@ export function useLiquidGlassPointerSheen(enabled: Ref<boolean>): void {
 		if (shouldAttach) {
 			document.addEventListener('pointermove', onPointerMove, { passive: true })
 			document.addEventListener('pointerleave', onPointerReset, { passive: true })
+			document.addEventListener('scroll', onScrollOrResize, { capture: true, passive: true })
+			window.addEventListener('resize', onScrollOrResize, { passive: true })
 			window.addEventListener('blur', onPointerReset)
 			listenersAttached = true
 		} else {
 			document.removeEventListener('pointermove', onPointerMove)
 			document.removeEventListener('pointerleave', onPointerReset)
+			document.removeEventListener('scroll', onScrollOrResize, { capture: true })
+			window.removeEventListener('resize', onScrollOrResize)
 			window.removeEventListener('blur', onPointerReset)
 			listenersAttached = false
 			onPointerReset()
@@ -122,6 +138,8 @@ export function useLiquidGlassPointerSheen(enabled: Ref<boolean>): void {
 		if (listenersAttached) {
 			document.removeEventListener('pointermove', onPointerMove)
 			document.removeEventListener('pointerleave', onPointerReset)
+			document.removeEventListener('scroll', onScrollOrResize, { capture: true })
+			window.removeEventListener('resize', onScrollOrResize)
 			window.removeEventListener('blur', onPointerReset)
 			listenersAttached = false
 		}

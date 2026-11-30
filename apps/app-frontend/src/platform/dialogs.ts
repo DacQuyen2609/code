@@ -17,7 +17,7 @@ export async function pickWallpaperFile(title?: string): Promise<string | null> 
 		filters: [
 			{
 				name: 'Wallpapers (Image & Video)',
-				extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'webm', 'mov'],
+				extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'webm', 'mov', 'mkv'],
 			},
 		],
 	})

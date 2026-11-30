@@ -189,7 +189,7 @@
     "message": "Select Wallpaper Media"
   },
   "app.appearance-settings.lively-wallpaper.empty-hint": {
-    "message": "Supports PNG, JPG, WEBP, GIF, MP4, WEBM, and MOV files."
+    "message": "Supports PNG, JPG, WEBP, GIF, MP4, WEBM, MOV, and MKV files."
   },
   "app.appearance-settings.lively-wallpaper.empty-title": {
     "message": "No wallpaper selected"
@@ -206,14 +206,23 @@
   "app.appearance-settings.lively-wallpaper.mute-toggle": {
     "message": "Toggle wallpaper audio mute"
   },
+  "app.appearance-settings.lively-wallpaper.optimizing-video": {
+    "message": "Optimizing HEVC video for playback..."
+  },
   "app.appearance-settings.lively-wallpaper.title": {
     "message": "Lively Wallpaper"
   },
   "app.appearance-settings.lively-wallpaper.video-codec-unsupported": {
     "message": "This video codec cannot be decoded inside the app (for example, HEVC/H.265). Try converting it to H.264, VP9, or AV1 MP4/WebM."
   },
+  "app.appearance-settings.lively-wallpaper.video-ffmpeg-missing": {
+    "message": "This video uses HEVC/H.265 and needs optimization to play. Install FFmpeg (winget install Gyan.FFmpeg) or install Windows HEVC Video Extensions, then select the file again."
+  },
   "app.appearance-settings.lively-wallpaper.video-load-failed": {
     "message": "Failed to load the video wallpaper stream. Please try selecting the file again."
+  },
+  "app.appearance-settings.lively-wallpaper.video-transcode-failed": {
+    "message": "Could not optimize this video automatically. Try installing Windows HEVC Video Extensions or converting it to H.264 MP4."
   },
   "app.appearance-settings.lively-wallpaper.volume": {
     "message": "Video audio"
