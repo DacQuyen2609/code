@@ -181,3 +181,10 @@
 - `npx --yes pnpm@12.11.2 prepr:frontend:app`: **PASS** (`Tasks: 11 successful, 11 total`, `31.625s`, exit `0`).
 - `npx --yes pnpm@12.11.2 exec turbo run build --filter=@modrinth/app-frontend`: **PASS** (`Tasks: 3 successful, 3 total`, `vue-tsc --noEmit && vite build`, `4336 modules transformed`, built in `12.28s`, total `15.008s`, exit `0`).
 - Interactive runtime verification in `pnpm app:dev` on Windows WebView2 remains for visual inspection across Dark/Light/OLED/Retro + Lively image/video wallpapers.
+
+#### Review Follow-Up (`fix(liquid-glass)` after `b6e0f4f46`)
+- Removed unused `$hover-lift` parameter from `@mixin lg-optical-card-surface` and updated `.skin-button` (`1rem, false`) and `.lively-wallpaper-card` (`0.75rem`, matching `rounded-xl`) call sites in `apps/app-frontend/src/assets/stylesheets/liquid-glass.scss`.
+- Added `!important` on `--os-handle-bg`, `--os-handle-bg-hover`, and `--os-handle-bg-active` in `.os-theme-dark` / `.os-theme-light` to override `App.vue` OverlayScrollbars rules.
+- Added scoped `*` scrollbar overrides inside `html[data-ui-theme='liquid-glass']` (`scrollbar-width: auto !important; scrollbar-color: auto !important;`, transparent tracks and subtle translucent thumbs across all scrollable areas, while retaining `8px` margin-block on `.app-viewport` and `7px` on modal/dropdown scrollbars).
+- Replaced `.sticky.top-0.z-20.bg-surface-1` wallpaper/fallback specificity overrides with `--lg-sticky-bar-bg` and added `[data-has-wallpaper='true']` variants plus `--lg-wallpaper-scrim: var(--lg-fallback-content-bg); --lg-wallpaper-content-cushion: var(--lg-fallback-content-bg);` under `@media (prefers-reduced-transparency: reduce)` and `@media (prefers-contrast: more)`.
+- Re-verified `npx --yes pnpm@12.11.2 prepr:frontend:app` (**PASS**, `Tasks: 11 successful, 11 total`, `28.365s`, exit `0`) and `npx --yes pnpm@12.11.2 exec turbo run build --filter=@modrinth/app-frontend` (**PASS**, `Tasks: 3 successful, 3 total`, built in `12.02s`, total `13.519s`, exit `0`).

@@ -17,7 +17,7 @@
 	mask-composite: exclude;
 }
 
-@mixin lg-optical-card-surface($radius: 1rem, $hover-lift: -1.5px, $include-rim: true) {
+@mixin lg-optical-card-surface($radius: 1rem, $include-rim: true) {
 	position: relative;
 	isolation: isolate;
 	background: transparent;
@@ -139,6 +139,7 @@
 	--lg-card-meta-text-shadow: none;
 	--lg-sidebar-upgrade-bg: var(--lg-fallback-chrome-bg);
 	--lg-content-canvas-bg: var(--lg-fallback-content-bg);
+	--lg-sticky-bar-bg: var(--lg-fallback-content-bg);
 	--lg-capsule-bg: var(--lg-fallback-popover-bg);
 	--lg-card-bg: var(--lg-fallback-card-bg);
 	--lg-card-hover-bg: var(--lg-fallback-card-bg);
@@ -189,10 +190,6 @@
 	.lively-wallpaper-card::after {
 		display: none;
 	}
-
-	.app-viewport .sticky.top-0.z-20.bg-surface-1 {
-		background: var(--lg-fallback-content-bg);
-	}
 }
 
 html[data-ui-theme='liquid-glass'] {
@@ -206,6 +203,7 @@ html[data-ui-theme='liquid-glass'] {
 		radial-gradient(58% 52% at 68% 92%, rgba(167, 139, 250, 0.16) 0%, transparent 72%), #0b0f17;
 	--lg-wallpaper-scrim: transparent;
 	--lg-content-canvas-bg: transparent;
+	--lg-sticky-bar-bg: var(--surface-1);
 	--lg-wallpaper-content-cushion: transparent;
 	--lg-wallpaper-chrome-bg: linear-gradient(
 		160deg,
@@ -1267,10 +1265,7 @@ html[data-ui-theme='liquid-glass'] {
 		--lg-chrome-bg: var(--lg-wallpaper-chrome-bg);
 		--lg-sidebar-bg: var(--lg-wallpaper-sidebar-bg);
 		--lg-backdrop: var(--lg-wallpaper-backdrop);
-
-		.app-viewport .sticky.top-0.z-20.bg-surface-1 {
-			background: transparent;
-		}
+		--lg-sticky-bar-bg: transparent;
 	}
 
 	.app-grid-layout {
@@ -1286,6 +1281,40 @@ html[data-ui-theme='liquid-glass'] {
 		}
 	}
 
+	* {
+		scrollbar-width: auto !important;
+		scrollbar-color: auto !important;
+	}
+
+	*::-webkit-scrollbar {
+		width: 8px;
+		height: 8px;
+		background: transparent;
+	}
+
+	*::-webkit-scrollbar-track {
+		background: transparent;
+		margin-block: 6px;
+		border-radius: 9999px;
+	}
+
+	*::-webkit-scrollbar-thumb {
+		background: var(--lg-scrollbar-thumb);
+		border-radius: 9999px;
+		border: 2px solid transparent;
+		background-clip: padding-box;
+
+		&:hover {
+			background: var(--lg-scrollbar-thumb-hover);
+			border: 2px solid transparent;
+			background-clip: padding-box;
+		}
+	}
+
+	*::-webkit-scrollbar-corner {
+		background: transparent;
+	}
+
 	.app-viewport {
 		border-top-left-radius: var(--radius-xl);
 		scrollbar-width: auto !important;
@@ -1294,6 +1323,7 @@ html[data-ui-theme='liquid-glass'] {
 		&::-webkit-scrollbar {
 			width: 8px;
 			height: 8px;
+			background: transparent;
 		}
 
 		&::-webkit-scrollbar-track {
@@ -1318,13 +1348,17 @@ html[data-ui-theme='liquid-glass'] {
 		&::-webkit-scrollbar-corner {
 			background: transparent;
 		}
+
+		.sticky.top-0.z-20.bg-surface-1 {
+			background: var(--lg-sticky-bar-bg);
+		}
 	}
 
 	.os-theme-dark,
 	.os-theme-light {
-		--os-handle-bg: var(--lg-scrollbar-thumb);
-		--os-handle-bg-hover: var(--lg-scrollbar-thumb-hover);
-		--os-handle-bg-active: var(--lg-scrollbar-thumb-hover);
+		--os-handle-bg: var(--lg-scrollbar-thumb) !important;
+		--os-handle-bg-hover: var(--lg-scrollbar-thumb-hover) !important;
+		--os-handle-bg-active: var(--lg-scrollbar-thumb-hover) !important;
 		--os-track-bg: transparent;
 		--os-track-bg-hover: transparent;
 		--os-track-bg-active: transparent;
@@ -1340,6 +1374,7 @@ html[data-ui-theme='liquid-glass'] {
 		&::-webkit-scrollbar {
 			width: 7px;
 			height: 7px;
+			background: transparent;
 		}
 
 		&::-webkit-scrollbar-track {
@@ -1973,7 +2008,7 @@ html[data-ui-theme='liquid-glass'] {
 	}
 
 	.skin-button {
-		@include lg-optical-card-surface(1rem, -1.5px, false);
+		@include lg-optical-card-surface(1rem, false);
 
 		&::before {
 			background: var(--lg-skin-card-bg);
@@ -2144,7 +2179,7 @@ html[data-ui-theme='liquid-glass'] {
 	}
 
 	.lively-wallpaper-card {
-		@include lg-optical-card-surface(1rem, 0px, true);
+		@include lg-optical-card-surface(0.75rem);
 
 		.lively-wallpaper-thumb {
 			background: var(--lg-input-bg);
@@ -3507,29 +3542,43 @@ html[data-ui-theme='liquid-glass'] {
 
 	@media (prefers-reduced-transparency: reduce) {
 		&,
+		&[data-has-wallpaper='true'],
 		&[data-lg-refraction='on'],
 		&.light-mode,
+		&.light-mode[data-has-wallpaper='true'],
 		&.light-mode[data-lg-refraction='on'],
 		&.oled-mode,
-		&.retro-mode {
+		&.oled-mode[data-has-wallpaper='true'],
+		&.retro-mode,
+		&.retro-mode[data-has-wallpaper='true'] {
 			@include lg-opaque-fallback-surfaces;
+			--lg-wallpaper-scrim: var(--lg-fallback-content-bg);
+			--lg-wallpaper-content-cushion: var(--lg-fallback-content-bg);
 		}
 	}
 
 	@media (prefers-contrast: more) {
 		&,
+		&[data-has-wallpaper='true'],
 		&[data-lg-refraction='on'],
 		&.oled-mode,
-		&.retro-mode {
+		&.oled-mode[data-has-wallpaper='true'],
+		&.retro-mode,
+		&.retro-mode[data-has-wallpaper='true'] {
 			@include lg-opaque-fallback-surfaces;
+			--lg-wallpaper-scrim: var(--lg-fallback-content-bg);
+			--lg-wallpaper-content-cushion: var(--lg-fallback-content-bg);
 			--lg-border-subtle: rgba(255, 255, 255, 0.36);
 			--lg-border: rgba(255, 255, 255, 0.58);
 			--lg-border-strong: rgba(255, 255, 255, 0.78);
 		}
 
 		&.light-mode,
+		&.light-mode[data-has-wallpaper='true'],
 		&.light-mode[data-lg-refraction='on'] {
 			@include lg-opaque-fallback-surfaces;
+			--lg-wallpaper-scrim: var(--lg-fallback-content-bg);
+			--lg-wallpaper-content-cushion: var(--lg-fallback-content-bg);
 			--lg-border-subtle: rgba(15, 23, 42, 0.34);
 			--lg-border: rgba(15, 23, 42, 0.56);
 			--lg-border-strong: rgba(15, 23, 42, 0.78);
