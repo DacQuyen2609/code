@@ -209,3 +209,24 @@
 - `npx --yes pnpm@12.11.2 exec turbo run build --filter=@modrinth/app-frontend`: **PASS** (`Tasks: 3 successful, 3 total`, built in `10.41s`, `Time: 12.167s`, exit `0`).
 - `git diff --name-only eafff31e2`: confirmed only `apps/app-frontend/src/assets/stylesheets/liquid-glass.scss` was modified (zero changes in `Default` theme, `apps/frontend`, `packages/ui`, `apps/app`, `App.vue`, `nav-lens.vue`, `browse-page.vue`, or `lively-wallpaper.vue`).
 - Interactive visual verification inside `pnpm app:dev` on Windows Edge WebView2 remains for user inspection.
+
+---
+
+## Surface-Glare & Diagonal Seam Fix Pass (`polish(liquid-glass)` after `26ca260a5`)
+
+### Fixes Applied (`apps/app-frontend/src/assets/stylesheets/liquid-glass.scss` Only)
+1. **FIX 1 — Eliminated Center White Glare / Cloudy Blotches When Lively Wallpaper Is OFF:**
+   - Replaced all 3-stop angled surface gradients (which injected a bright white `0%` highlight across card and button interiors) across Dark, Light, OLED, and Retro Liquid Glass modes with seamless uniform translucent fills (`rgba(...)`) and set `@mixin lg-optical-card-surface` `::after` rim opacity to `0.68`, lowering `--lg-backdrop-card` slightly to `blur(5px) saturate(195%) brightness(1.02)` (`saturate(190%)` in Light).
+   - Toned down the no-wallpaper ambient mesh (`--lg-canvas-bg`) across all 4 color modes into subtle edge-hugging corner washes over deep bases (`#090d14` Dark, `#010204` OLED, `#11140f` Retro, `#e9eff7` Light) so dark glass surfaces stay clean and uniform.
+   - Removed `--lg-card-hover-glint`, `--lg-card-pointer-sheen`, and `--lg-card-pointer-sheen-layer` interior glare blobs, confining optical card pointer spotlight (`--mx`, `--my`) strictly to the masked `1px` `::after` edge rim (`--lg-card-rim-pointer-layer` + `--lg-rim-pointer-glow`, active only when hovered), and softened `--lg-hover-sheen` / `--lg-pointer-sheen` (`0.08` Dark/Retro, `0.07` OLED, `0.28` Light) for small controls.
+2. **FIX 2 — Eliminated the Sharp `\` Diagonal Line Across Cards Over Bright/White Wallpapers:**
+   - Removed every multi-stop `135deg–160deg` diagonal linear gradient across all interior card, chrome, sidebar, modal, popover, table, pill, tag, input, and skin surface tokens (keeping 100% uniform interior fills and confining multi-stop specular accents strictly to `1px` masked outer rims `--lg-card-edge-rim` / `--lg-edge-lens-rim`).
+   - Replaced angled `155deg`/`135deg` gloss gradients on `.button-frame--colored`, `.button-frame--outlined[style*='color-brand']`, `.button-frame--outlined[style*='color-red']`, `.btn:is(.btn-primary, .btn-danger)`, and `.app-sidebar [data-button].!bg-button-bg.hover:!bg-red` with vertical `180deg` highlights or clean `color-mix(...)` fills.
+   - Updated `@mixin lg-opaque-fallback-surfaces` with matching glare-free fallback tokens (`--lg-rim-pointer-glow: transparent; --lg-hover-sheen: none; --lg-pointer-sheen: transparent;`).
+
+### Verification
+- `Select-String` gradient & sheen audit on `apps/app-frontend/src/assets/stylesheets/liquid-glass.scss`: **PASS** (`0` matches for `lg-card-hover-glint|lg-card-pointer-sheen`; `0` angled gradients remaining on card/chrome/button interiors).
+- `npx --yes pnpm@12.11.2 prepr:frontend:app`: **PASS** (`Tasks: 11 successful, 11 total`, `Time: 35.651s`, exit `0`).
+- `npx --yes pnpm@12.11.2 exec turbo run build --filter=@modrinth/app-frontend`: **PASS** (`Tasks: 3 successful, 3 total`, built in `11.08s`, `Time: 12.729s`, exit `0`).
+- `git diff --name-only 26ca260a5`: confirmed only `apps/app-frontend/src/assets/stylesheets/liquid-glass.scss` was modified (zero changes in `Default` theme or `apps/frontend`).
+- Interactive visual verification inside `pnpm app:dev` on Windows Edge WebView2 (both with Lively Wallpaper OFF and over bright/white wallpapers) remains for user inspection.
