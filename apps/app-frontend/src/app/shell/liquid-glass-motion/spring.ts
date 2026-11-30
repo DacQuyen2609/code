@@ -32,7 +32,8 @@ export function stepSpring(
 	let { position, velocity } = state
 	for (let i = 0; i < steps; i++) {
 		const displacement = position - target
-		const acceleration = (-config.stiffness * displacement - config.damping * velocity) / config.mass
+		const acceleration =
+			(-config.stiffness * displacement - config.damping * velocity) / config.mass
 		velocity += acceleration * h
 		position += velocity * h
 	}

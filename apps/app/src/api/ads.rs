@@ -21,6 +21,8 @@ pub struct AdsState {
     pub pending_debug_state: Option<oneshot::Sender<serde_json::Value>>,
 }
 
+struct AdsControlMutex(tokio::sync::Mutex<()>);
+
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 struct BlockAdsConfig {
     blocked: bool,
@@ -316,6 +318,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
     tauri::plugin::Builder::<R>::new("ads")
         .setup(|app, _api| {
             let blocked = read_ads_blocked_sync(app);
+            app.manage(AdsControlMutex(tokio::sync::Mutex::new(())));
             app.manage(RwLock::new(AdsState {
                 shown: !blocked,
                 blocked,
@@ -528,6 +531,8 @@ pub async fn init_ads_window<R: Runtime>(
 ) -> crate::api::Result<()> {
     use tauri::WebviewUrl;
 
+    let op_mutex = app.state::<AdsControlMutex>();
+    let _op_guard = op_mutex.0.lock().await;
     let state = app.state::<RwLock<AdsState>>();
     let mut state = state.write().await;
 
@@ -784,6 +789,8 @@ pub async fn hide_ads_window<R: Runtime>(
     app: tauri::AppHandle<R>,
     reset: Option<bool>,
 ) -> crate::api::Result<()> {
+    let op_mutex = app.state::<AdsControlMutex>();
+    let _op_guard = op_mutex.0.lock().await;
     let reset = reset.unwrap_or(false);
     let state = app.state::<RwLock<AdsState>>();
     let mut state = state.write().await;
@@ -1065,6 +1072,8 @@ pub async fn set_ads_blocked<R: Runtime>(
     app: tauri::AppHandle<R>,
     blocked: bool,
 ) -> crate::api::Result<()> {
+    let op_mutex = app.state::<AdsControlMutex>();
+    let _op_guard = op_mutex.0.lock().await;
     write_ads_blocked(&app, blocked).await?;
 
     let ads_webview = {

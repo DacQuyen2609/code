@@ -33,16 +33,19 @@ const state = reactive<{
 })
 
 let activeHydration: Promise<void> | null = null
+let mutationQueue: Promise<void> = Promise.resolve()
+let mutationEpoch = 0
 
 async function hydrateAdBlocker(): Promise<void> {
 	if (activeHydration) {
 		return activeHydration
 	}
 
+	const startEpoch = mutationEpoch
 	activeHydration = (async () => {
 		try {
 			const backendBlocked = await get_ads_blocked()
-			if (typeof backendBlocked === 'boolean') {
+			if (typeof backendBlocked === 'boolean' && mutationEpoch === startEpoch) {
 				state.blocked = backendBlocked
 				persistBlocked(backendBlocked)
 			}
@@ -56,10 +59,20 @@ async function hydrateAdBlocker(): Promise<void> {
 	return activeHydration
 }
 
-async function setBlocked(blocked: boolean): Promise<void> {
-	await set_ads_blocked(blocked)
-	state.blocked = blocked
-	persistBlocked(blocked)
+function setBlocked(blocked: boolean): Promise<void> {
+	const targetEpoch = ++mutationEpoch
+	const nextTask = mutationQueue
+		.catch(() => undefined)
+		.then(async () => {
+			await set_ads_blocked(blocked)
+			if (mutationEpoch === targetEpoch) {
+				state.blocked = blocked
+				persistBlocked(blocked)
+			}
+		})
+
+	mutationQueue = nextTask.catch(() => undefined)
+	return nextTask
 }
 
 const store = reactive({

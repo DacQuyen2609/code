@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core'
+import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 
 export type LivelyWallpaperKind = 'image' | 'video'
 
@@ -7,6 +7,10 @@ export interface LivelyWallpaperAsset {
 	assetUrl: string
 	fileName: string
 	kind: LivelyWallpaperKind
+}
+
+export function convertWallpaperFileSrc(filePath: string): string {
+	return convertFileSrc(filePath)
 }
 
 export function importLivelyWallpaper(sourcePath: string): Promise<LivelyWallpaperAsset> {

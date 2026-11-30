@@ -1,8 +1,8 @@
-import { convertFileSrc } from '@tauri-apps/api/core'
-import { computed, reactive, watchEffect } from 'vue'
+import { computed, reactive } from 'vue'
 
 import {
 	cleanupLivelyWallpapers,
+	convertWallpaperFileSrc,
 	importLivelyWallpaper,
 	type LivelyWallpaperAsset,
 	type LivelyWallpaperKind,
@@ -107,7 +107,7 @@ const initialPreferred = readStoredWallpaperConfig()
 const initialAssetUrls: Record<string, string> = {}
 if (initialPreferred.filePath) {
 	try {
-		initialAssetUrls[initialPreferred.filePath] = convertFileSrc(initialPreferred.filePath)
+		initialAssetUrls[initialPreferred.filePath] = convertWallpaperFileSrc(initialPreferred.filePath)
 	} catch {
 		// Ignore early convertFileSrc errors; hydrateWallpaper resolves cleanly via IPC
 	}
@@ -132,12 +132,6 @@ const activeAssetUrl = computed<string | null>(() => {
 const hasWallpaper = computed<boolean>(() =>
 	Boolean(active.value.filePath && active.value.kind && activeAssetUrl.value),
 )
-
-if (typeof document !== 'undefined') {
-	watchEffect(() => {
-		document.documentElement.dataset.hasWallpaper = hasWallpaper.value ? 'true' : 'false'
-	})
-}
 
 let activeHydrationPromise: Promise<void> | null = null
 

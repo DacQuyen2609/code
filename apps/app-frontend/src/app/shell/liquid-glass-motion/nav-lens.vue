@@ -23,6 +23,7 @@ let resizeObserver: ResizeObserver | null = null
 let rafId = 0
 let lastFrameTime = 0
 let initialized = false
+let isDisposed = false
 
 let currentX = 0
 let currentWidth = 48
@@ -52,7 +53,8 @@ function measureActiveNavButton(): LensMeasurement | null {
 	}
 
 	// Center on unscaled geometry so button `:active` press scale never shifts lens size/target.
-	const left = targetRect.left + targetRect.width / 2 - width / 2 - hostRect.left + hostEl.scrollLeft
+	const left =
+		targetRect.left + targetRect.width / 2 - width / 2 - hostRect.left + hostEl.scrollLeft
 	const top = targetRect.top + targetRect.height / 2 - height / 2 - hostRect.top + hostEl.scrollTop
 
 	return {
@@ -122,6 +124,14 @@ function tickFrame(timestamp: number) {
 }
 
 function syncTarget(animate: boolean) {
+	if (isDisposed || reducedMotionQuery?.matches) {
+		visible = false
+		initialized = false
+		stopAnimation()
+		applyLensStyles()
+		return
+	}
+
 	const measurement = measureActiveNavButton()
 	if (!measurement) {
 		visible = false
@@ -137,7 +147,7 @@ function syncTarget(animate: boolean) {
 	targetY = measurement.top
 	lensState = measurement.state
 
-	if (!initialized || !animate || reducedMotionQuery?.matches) {
+	if (!initialized || !animate) {
 		initialized = true
 		spring = { position: targetY, velocity: 0 }
 		scaleX = 1
@@ -156,13 +166,12 @@ function syncTarget(animate: boolean) {
 }
 
 function onReducedMotionChange() {
-	if (reducedMotionQuery?.matches) {
-		syncTarget(false)
-	}
+	syncTarget(false)
 }
 
 onMounted(async () => {
 	await nextTick()
+	if (isDisposed) return
 	hostEl = lensEl.value?.parentElement ?? null
 	if (!hostEl) return
 
@@ -185,17 +194,20 @@ watch(
 	() => route.fullPath,
 	async () => {
 		await nextTick()
+		if (isDisposed) return
 		syncTarget(true)
 	},
 )
 
 onScopeDispose(() => {
+	isDisposed = true
 	stopAnimation()
 	reducedMotionQuery?.removeEventListener('change', onReducedMotionChange)
 	mutationObserver?.disconnect()
 	resizeObserver?.disconnect()
 	if (hostEl) {
 		delete hostEl.dataset.lgNavLens
+		hostEl = null
 	}
 })
 </script>

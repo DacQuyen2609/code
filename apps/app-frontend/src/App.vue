@@ -74,7 +74,7 @@ import { useSharedInstanceLockSync } from '@/app/runtime/use-shared-instance-loc
 import LiquidGlassFilters from '@/app/shell/liquid-glass-filters/index.vue'
 import LiquidGlassNavLens from '@/app/shell/liquid-glass-motion/nav-lens.vue'
 import { useLiquidGlassPointerSheen } from '@/app/shell/liquid-glass-motion/use-pointer-sheen'
-import LivelyWallpaper from '@/app/shell/lively-wallpaper/index.vue'
+import LivelyWallpaper from '@/app/shell/lively-wallpaper.vue'
 import AppSidebar from '@/app/shell/sidebar/index.vue'
 import AppTitleBar from '@/app/shell/title-bar/index.vue'
 import { trackExternalFileDownload } from '@/components/ui/download-manager/external-file-downloads'
@@ -351,10 +351,7 @@ const hasPlus = computed(
 const adBlocker = useAdBlocker()
 const showAd = computed(
 	() =>
-		!adBlocker.blocked &&
-		sidebarVisible.value &&
-		!hasPlus.value &&
-		credentials.value !== undefined,
+		!adBlocker.blocked && sidebarVisible.value && !hasPlus.value && credentials.value !== undefined,
 )
 const adConsentAvailable = computed(
 	() => !adBlocker.blocked && credentials.value !== undefined && !hasPlus.value,
@@ -1394,20 +1391,30 @@ async function fetchIntercomToken() {
 	return await response.json()
 }
 
+let adsWindowSyncQueue = Promise.resolve()
+let adsWindowSyncGeneration = 0
+
 watch(
 	[stateInitialized, showAd, adConsentAvailable],
-	async ([ready, showAds, canManageConsent]) => {
+	([ready, showAds, canManageConsent]) => {
 		if (!ready) return
 
-		if (showAds) {
-			await init_ads_window(true)
-			return
-		}
+		const generation = ++adsWindowSyncGeneration
+		adsWindowSyncQueue = adsWindowSyncQueue
+			.catch(() => undefined)
+			.then(async () => {
+				if (generation !== adsWindowSyncGeneration) return
 
-		await hide_ads_window(true)
-		if (canManageConsent) {
-			await init_ads_window()
-		}
+				if (showAds) {
+					await init_ads_window(true)
+					return
+				}
+
+				await hide_ads_window(true)
+				if (generation === adsWindowSyncGeneration && canManageConsent) {
+					await init_ads_window()
+				}
+			})
 	},
 	{ immediate: true },
 )

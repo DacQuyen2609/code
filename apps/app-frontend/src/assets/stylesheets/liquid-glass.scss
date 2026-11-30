@@ -101,6 +101,17 @@
 		display: none;
 	}
 
+	.app-grid-navbar[data-lg-nav-lens='active'] {
+		.nav-button.router-link-active::before {
+			opacity: 1 !important;
+		}
+
+		.nav-button.subpage-active {
+			background: var(--lg-pill-bg);
+			box-shadow: var(--lg-rim-shadow-sm);
+		}
+	}
+
 	.modal-container > .modal-body::after,
 	.floating-action-bar > [role='toolbar']::after,
 	.skin-demo-floating-bar::after {

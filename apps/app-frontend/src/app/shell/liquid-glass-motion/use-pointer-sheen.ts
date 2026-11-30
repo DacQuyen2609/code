@@ -13,7 +13,8 @@ const INTERACTIVE_GLASS_SELECTOR = [
 	'.project-card-container > div.border-surface-4.bg-surface-3.rounded-2xl',
 ].join(', ')
 
-const DISABLED_GLASS_SELECTOR = ':disabled, [aria-disabled="true"], .disabled, .skin-button--disabled'
+const DISABLED_GLASS_SELECTOR =
+	':disabled, [aria-disabled="true"], .disabled, .skin-button--disabled'
 
 function clampPercent(value: number): string {
 	return `${Math.min(100, Math.max(0, value)).toFixed(1)}%`

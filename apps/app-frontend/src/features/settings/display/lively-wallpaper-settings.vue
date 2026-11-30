@@ -7,8 +7,8 @@ import {
 	Volume2Icon,
 	VolumeXIcon,
 } from '@modrinth/assets'
-import { Button, defineMessages, Slider, useVIntl } from '@modrinth/ui'
-import { computed, ref } from 'vue'
+import { Button, defineMessages, IconButton, Slider, useVIntl } from '@modrinth/ui'
+import { computed, onBeforeUnmount, ref } from 'vue'
 
 import {
 	DEFAULT_LIVELY_WALLPAPER_CONFIG,
@@ -31,6 +31,19 @@ const emit = defineEmits<{
 const importing = ref(false)
 const importError = ref<string | null>(null)
 const previousUnmutedVolume = ref(50)
+let isUnmounted = false
+let pickEpoch = 0
+
+function cancelPendingSelection(): void {
+	pickEpoch += 1
+}
+
+defineExpose({ cancelPendingSelection })
+
+onBeforeUnmount(() => {
+	isUnmounted = true
+	pickEpoch += 1
+})
 
 const messages = defineMessages({
 	title: {
@@ -49,10 +62,6 @@ const messages = defineMessages({
 	chooseMedia: {
 		id: 'app.appearance-settings.lively-wallpaper.choose',
 		defaultMessage: 'Choose media',
-	},
-	choosingMedia: {
-		id: 'app.appearance-settings.lively-wallpaper.choosing',
-		defaultMessage: 'Importing...',
 	},
 	clearMedia: {
 		id: 'app.appearance-settings.lively-wallpaper.clear',
@@ -110,14 +119,19 @@ function updateConfig(patch: Partial<LivelyWallpaperConfig>): void {
 
 async function selectWallpaperMedia(): Promise<void> {
 	if (importing.value) return
+	const epoch = ++pickEpoch
 	importError.value = null
 	importing.value = true
 
 	try {
 		const picked = await pickWallpaperFile(formatMessage(messages.dialogTitle))
-		if (!picked) return
+		if (!picked || isUnmounted || epoch !== pickEpoch) return
 
 		const imported = await livelyWallpaper.importWallpaper(picked)
+		if (isUnmounted || epoch !== pickEpoch) {
+			void livelyWallpaper.cleanupUnusedWallpapers(livelyWallpaper.preferred.filePath)
+			return
+		}
 		updateConfig({
 			filePath: imported.filePath,
 			fileName: imported.fileName,
@@ -126,20 +140,21 @@ async function selectWallpaperMedia(): Promise<void> {
 			muted: imported.kind === 'video' ? props.modelValue.muted : true,
 		})
 	} catch (err) {
-		console.error('Failed to import lively wallpaper:', err)
-		importError.value = formatMessage(messages.importFailed)
+		if (!isUnmounted && epoch === pickEpoch) {
+			console.error('Failed to import lively wallpaper:', err)
+			importError.value = formatMessage(messages.importFailed)
+		}
 	} finally {
-		importing.value = false
+		if (!isUnmounted) {
+			importing.value = false
+		}
 	}
 }
 
 function clearWallpaper(): void {
+	pickEpoch += 1
 	importError.value = null
-	updateConfig({
-		...DEFAULT_LIVELY_WALLPAPER_CONFIG,
-		brightness: props.modelValue.brightness,
-		blur: props.modelValue.blur,
-	})
+	updateConfig({ ...DEFAULT_LIVELY_WALLPAPER_CONFIG })
 }
 
 function updateBrightness(value: number): void {
@@ -191,7 +206,7 @@ function toggleMute(): void {
 		</div>
 
 		<div
-			class="mt-4 flex flex-col gap-4 rounded-xl border border-solid border-surface-4 bg-bg-raised p-4"
+			class="mt-4 flex flex-col gap-4 rounded-xl border border-solid border-surface-4 bg-surface-2 p-4"
 		>
 			<div class="flex flex-wrap items-center justify-between gap-3">
 				<div class="flex min-w-0 items-center gap-3">
@@ -230,15 +245,9 @@ function toggleMute(): void {
 				</div>
 
 				<div class="flex shrink-0 items-center gap-2">
-					<Button
-						type="outlined"
-						size="sm"
-						:loading="importing"
-						:disabled="importing"
-						@click="selectWallpaperMedia"
-					>
+					<Button type="outlined" size="sm" :loading="importing" @click="selectWallpaperMedia">
 						<UploadIcon class="h-4 w-4" aria-hidden="true" />
-						{{ importing ? formatMessage(messages.choosingMedia) : formatMessage(messages.chooseMedia) }}
+						{{ formatMessage(messages.chooseMedia) }}
 					</Button>
 					<Button
 						v-if="hasMedia"
@@ -268,7 +277,7 @@ function toggleMute(): void {
 					</span>
 					<div class="w-full max-w-sm">
 						<Slider
-							size="md"
+							size="medium"
 							:model-value="modelValue.brightness"
 							:min="10"
 							:max="150"
@@ -286,7 +295,7 @@ function toggleMute(): void {
 					</span>
 					<div class="w-full max-w-sm">
 						<Slider
-							size="md"
+							size="medium"
 							:model-value="modelValue.blur"
 							:min="0"
 							:max="30"
@@ -306,19 +315,20 @@ function toggleMute(): void {
 						{{ formatMessage(messages.volumeLabel) }}
 					</span>
 					<div class="flex w-full max-w-sm items-center gap-2.5">
-						<Button
+						<IconButton
 							type="outlined"
 							size="sm"
-							:aria-label="formatMessage(messages.muteToggle)"
+							:circular="false"
+							:label="formatMessage(messages.muteToggle)"
 							:aria-pressed="isMuted"
 							@click="toggleMute"
 						>
 							<VolumeXIcon v-if="isMuted" class="h-4 w-4" aria-hidden="true" />
 							<Volume2Icon v-else class="h-4 w-4" aria-hidden="true" />
-						</Button>
+						</IconButton>
 						<div class="min-w-0 flex-1">
 							<Slider
-								size="md"
+								size="medium"
 								:model-value="isMuted ? 0 : modelValue.volume"
 								:min="0"
 								:max="100"

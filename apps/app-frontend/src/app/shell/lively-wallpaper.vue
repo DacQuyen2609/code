@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 
 import { useLivelyWallpaper } from '@/composables/use-lively-wallpaper.ts'
 
@@ -12,10 +12,15 @@ let unlistenResized: (() => void) | null = null
 let unlistenFocus: (() => void) | null = null
 let removeGestureListeners: (() => void) | null = null
 let isDisposed = false
+let playbackSyncGeneration = 0
 
-const effectiveMuted = computed(
-	() => wallpaper.active.muted || wallpaper.active.volume <= 0,
-)
+watchEffect(() => {
+	if (typeof document !== 'undefined') {
+		document.documentElement.dataset.hasWallpaper = wallpaper.hasWallpaper ? 'true' : 'false'
+	}
+})
+
+const effectiveMuted = computed(() => wallpaper.active.muted || wallpaper.active.volume <= 0)
 
 const mediaStyle = computed(() => {
 	const brightness = Math.max(0.1, Math.min(1.5, wallpaper.active.brightness / 100))
@@ -35,12 +40,22 @@ function clearGestureUnlock(): void {
 	}
 }
 
+function isPlaybackStale(generation: number, video: HTMLVideoElement): boolean {
+	return (
+		isDisposed ||
+		generation !== playbackSyncGeneration ||
+		videoEl.value !== video ||
+		wallpaper.active.kind !== 'video' ||
+		isWindowPaused.value
+	)
+}
+
 function registerGestureAudioUnlock(video: HTMLVideoElement): void {
 	clearGestureUnlock()
 
 	const unlock = () => {
 		clearGestureUnlock()
-		if (isDisposed || videoEl.value !== video) return
+		if (isDisposed || videoEl.value !== video || wallpaper.active.kind !== 'video') return
 		video.volume = Math.max(0, Math.min(1, wallpaper.active.volume / 100))
 		video.muted = effectiveMuted.value
 		if (!isWindowPaused.value && video.paused) {
@@ -58,8 +73,9 @@ function registerGestureAudioUnlock(video: HTMLVideoElement): void {
 }
 
 async function syncVideoPlayback(): Promise<void> {
+	const generation = ++playbackSyncGeneration
 	const video = videoEl.value
-	if (!video || wallpaper.active.kind !== 'video') {
+	if (!video || wallpaper.active.kind !== 'video' || isDisposed) {
 		clearGestureUnlock()
 		return
 	}
@@ -77,6 +93,9 @@ async function syncVideoPlayback(): Promise<void> {
 	try {
 		await video.play()
 	} catch (err) {
+		if (isPlaybackStale(generation, video)) {
+			return
+		}
 		const errorName = err instanceof DOMException ? err.name : ''
 		if (errorName === 'NotAllowedError' && !video.muted) {
 			video.muted = true
@@ -85,7 +104,9 @@ async function syncVideoPlayback(): Promise<void> {
 			} catch {
 				// Ignore secondary autoplay rejection
 			}
-			registerGestureAudioUnlock(video)
+			if (!isPlaybackStale(generation, video) && !effectiveMuted.value) {
+				registerGestureAudioUnlock(video)
+			}
 		}
 	}
 }
@@ -167,6 +188,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
 	isDisposed = true
+	playbackSyncGeneration += 1
 	document.removeEventListener('visibilitychange', handleVisibilityChange)
 	unlistenResized?.()
 	unlistenResized = null
@@ -235,14 +257,14 @@ html[data-ui-theme='default'][data-has-wallpaper='true'] {
 	}
 
 	.app-contents {
-		background: color-mix(in srgb, var(--color-bg) 82%, transparent);
+		background: color-mix(in srgb, var(--surface-1) 82%, transparent);
 	}
 
 	.app-grid-navbar,
 	.app-title-bar,
 	section[data-tauri-drag-region-exclude],
 	.app-sidebar {
-		background: color-mix(in srgb, var(--color-raised-bg) 80%, transparent);
+		background: color-mix(in srgb, var(--surface-3) 80%, transparent);
 	}
 }
 </style>

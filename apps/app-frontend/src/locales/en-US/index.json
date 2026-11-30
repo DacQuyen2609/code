@@ -179,9 +179,6 @@
   "app.appearance-settings.lively-wallpaper.choose": {
     "message": "Choose media"
   },
-  "app.appearance-settings.lively-wallpaper.choosing": {
-    "message": "Importing..."
-  },
   "app.appearance-settings.lively-wallpaper.clear": {
     "message": "Clear"
   },

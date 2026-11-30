@@ -59,9 +59,18 @@ async fn wallpapers_dir<R: Runtime>(app_handle: &AppHandle<R>) -> Result<PathBuf
     Ok(dir)
 }
 
+async fn canonicalize_async(path: PathBuf) -> std::io::Result<PathBuf> {
+    tokio::task::spawn_blocking(move || {
+        theseus::prelude::canonicalize(&path).map_err(io_other)
+    })
+    .await
+    .map_err(io_other)?
+}
+
 fn allow_wallpaper_directory<R: Runtime>(
     app_handle: &AppHandle<R>,
     dir: &Path,
+    canonical: Option<&Path>,
 ) {
     if let Err(err) = app_handle.asset_protocol_scope().allow_directory(dir, true)
     {
@@ -71,19 +80,17 @@ fn allow_wallpaper_directory<R: Runtime>(
             err
         );
     }
-    if let Ok(canonical) = std::fs::canonicalize(dir) {
-        if canonical != dir {
-            if let Err(err) = app_handle
-                .asset_protocol_scope()
-                .allow_directory(&canonical, true)
-            {
-                tracing::warn!(
-                    "Failed to register canonical wallpaper directory {} in asset protocol scope: {}",
-                    canonical.display(),
-                    err
-                );
-            }
-        }
+    if let Some(canonical) = canonical
+        && canonical != dir
+        && let Err(err) = app_handle
+            .asset_protocol_scope()
+            .allow_directory(canonical, true)
+    {
+        tracing::warn!(
+            "Failed to register canonical wallpaper directory {} in asset protocol scope: {}",
+            canonical.display(),
+            err
+        );
     }
 }
 
@@ -95,7 +102,8 @@ pub fn ensure_wallpapers_scope<R: Runtime>(
     let data_dir = app_handle.path().app_data_dir().map_err(io_other)?;
     let dir = data_dir.join("wallpapers");
     std::fs::create_dir_all(&dir)?;
-    allow_wallpaper_directory(app_handle, &dir);
+    let canonical = theseus::prelude::canonicalize(&dir).ok();
+    allow_wallpaper_directory(app_handle, &dir, canonical.as_deref());
     Ok(dir)
 }
 
@@ -149,12 +157,13 @@ pub async fn import_lively_wallpaper<R: Runtime>(
         .to_string();
 
     let dir = wallpapers_dir(&app_handle).await?;
-    allow_wallpaper_directory(&app_handle, &dir);
+    let canonical_dir = canonicalize_async(dir.clone()).await.ok();
+    allow_wallpaper_directory(&app_handle, &dir, canonical_dir.as_deref());
 
     let dest = dir.join(format!("wallpaper-{}.{ext}", uuid::Uuid::new_v4()));
     tokio::fs::copy(&source, &dest).await?;
 
-    let canonical_dest = tokio::fs::canonicalize(&dest).await?;
+    let canonical_dest = canonicalize_async(dest).await?;
     build_asset_payload(&app_handle, &canonical_dest, display_name, kind)
 }
 
@@ -171,10 +180,11 @@ pub async fn resolve_lively_wallpaper<R: Runtime>(
     }
 
     let dir = wallpapers_dir(&app_handle).await?;
-    let Ok(canonical_dir) = tokio::fs::canonicalize(&dir).await else {
+    let Ok(canonical_dir) = canonicalize_async(dir.clone()).await else {
         return Ok(None);
     };
-    let Ok(canonical_file) = tokio::fs::canonicalize(&file_path).await else {
+    let Ok(canonical_file) = canonicalize_async(PathBuf::from(&file_path)).await
+    else {
         return Ok(None);
     };
 
@@ -193,7 +203,7 @@ pub async fn resolve_lively_wallpaper<R: Runtime>(
         return Ok(None);
     };
 
-    allow_wallpaper_directory(&app_handle, &dir);
+    allow_wallpaper_directory(&app_handle, &dir, Some(&canonical_dir));
     let file_name = canonical_file
         .file_name()
         .and_then(|name| name.to_str())
@@ -213,7 +223,7 @@ pub async fn cleanup_lively_wallpapers<R: Runtime>(
     keep_file_path: Option<String>,
 ) -> Result<()> {
     let dir = wallpapers_dir(&app_handle).await?;
-    let Ok(canonical_dir) = tokio::fs::canonicalize(&dir).await else {
+    let Ok(canonical_dir) = canonicalize_async(dir).await else {
         return Ok(());
     };
 
@@ -222,7 +232,7 @@ pub async fn cleanup_lively_wallpapers<R: Runtime>(
         .map(str::trim)
         .filter(|path| !path.is_empty())
     {
-        Some(path) => tokio::fs::canonicalize(path).await.ok(),
+        Some(path) => canonicalize_async(PathBuf::from(path)).await.ok(),
         None => None,
     };
 
@@ -244,7 +254,7 @@ pub async fn cleanup_lively_wallpapers<R: Runtime>(
             continue;
         }
 
-        let canonical_entry = tokio::fs::canonicalize(&entry_path)
+        let canonical_entry = canonicalize_async(entry_path.clone())
             .await
             .unwrap_or(entry_path);
         if keep_canonical.as_ref() == Some(&canonical_entry) {

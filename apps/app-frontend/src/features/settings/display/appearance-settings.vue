@@ -10,7 +10,7 @@ import {
 	useVIntl,
 } from '@modrinth/ui'
 import { platform } from '@tauri-apps/plugin-os'
-import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { useAdBlocker } from '@/composables/use-ad-blocker.ts'
 import { useAppSettings } from '@/composables/use-app-settings.ts'
@@ -35,6 +35,7 @@ const auth = injectAuth()
 const { updatePreferences } = injectUserPreferences()
 const settingsModal = injectAppSettingsModal()
 const os = platform()
+const wallpaperSettingsRef = ref<InstanceType<typeof LivelyWallpaperSettings> | null>(null)
 
 const messages = defineMessages({
 	blockAdsTitle: {
@@ -249,6 +250,7 @@ async function saveAppearanceSettings(): Promise<void> {
 }
 
 async function resetAppearanceSettings(): Promise<void> {
+	wallpaperSettingsRef.value?.cancelPendingSelection()
 	reset()
 	livelyWallpaper.setPreview(null)
 	await livelyWallpaper.cleanupUnusedWallpapers(livelyWallpaper.preferred.filePath)
@@ -312,6 +314,7 @@ provideAppearanceSettings({
 				@update:model-value="setUiTheme"
 			/>
 			<LivelyWallpaperSettings
+				ref="wallpaperSettingsRef"
 				:model-value="currentWallpaperConfig"
 				@update:model-value="updateWallpaperConfig"
 			/>
