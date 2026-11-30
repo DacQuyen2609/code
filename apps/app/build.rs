@@ -434,6 +434,8 @@ fn main() {
                         "get_ads_personalization",
                         "get_ads_debug_state",
                         "report_ads_debug_state",
+                        "get_ads_blocked",
+                        "set_ads_blocked",
                     ])
                     .default_permission(
                         DefaultPermissionRule::AllowAllCommands,

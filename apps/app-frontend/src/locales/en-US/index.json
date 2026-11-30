@@ -146,6 +146,12 @@
   "app.ads-consent.title": {
     "message": "Your privacy and how ads support Modrinth"
   },
+  "app.appearance-settings.block-ads.description": {
+    "message": "Hide the sidebar advertisement container and disable background ad loading in the desktop app."
+  },
+  "app.appearance-settings.block-ads.title": {
+    "message": "Block ADS"
+  },
   "app.appearance-settings.compact-mode.description": {
     "message": "Display library instances in a compact row layout."
   },
@@ -163,6 +169,51 @@
   },
   "app.appearance-settings.hide-nametag.title": {
     "message": "Hide nametag"
+  },
+  "app.appearance-settings.lively-wallpaper.blur": {
+    "message": "Blur"
+  },
+  "app.appearance-settings.lively-wallpaper.brightness": {
+    "message": "Brightness"
+  },
+  "app.appearance-settings.lively-wallpaper.choose": {
+    "message": "Choose media"
+  },
+  "app.appearance-settings.lively-wallpaper.choosing": {
+    "message": "Importing..."
+  },
+  "app.appearance-settings.lively-wallpaper.clear": {
+    "message": "Clear"
+  },
+  "app.appearance-settings.lively-wallpaper.description": {
+    "message": "Display a local image or looping video behind the interface with live brightness, blur, and audio controls."
+  },
+  "app.appearance-settings.lively-wallpaper.dialog-title": {
+    "message": "Select Wallpaper Media"
+  },
+  "app.appearance-settings.lively-wallpaper.empty-hint": {
+    "message": "Supports PNG, JPG, WEBP, GIF, MP4, WEBM, and MOV files."
+  },
+  "app.appearance-settings.lively-wallpaper.empty-title": {
+    "message": "No wallpaper selected"
+  },
+  "app.appearance-settings.lively-wallpaper.import-failed": {
+    "message": "Could not import the selected file. Please choose a valid image or video."
+  },
+  "app.appearance-settings.lively-wallpaper.kind-image": {
+    "message": "Image wallpaper"
+  },
+  "app.appearance-settings.lively-wallpaper.kind-video": {
+    "message": "Video wallpaper"
+  },
+  "app.appearance-settings.lively-wallpaper.mute-toggle": {
+    "message": "Toggle wallpaper audio mute"
+  },
+  "app.appearance-settings.lively-wallpaper.title": {
+    "message": "Lively Wallpaper"
+  },
+  "app.appearance-settings.lively-wallpaper.volume": {
+    "message": "Video audio"
   },
   "app.appearance-settings.minimize-launcher.description": {
     "message": "Minimize Modrinth App when Minecraft starts."

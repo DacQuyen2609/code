@@ -95,6 +95,7 @@ import SharedInstanceInviteHandler from '@/components/ui/shared-instances/shared
 import SplashScreen from '@/components/ui/SplashScreen.vue'
 import SurveyPopup from '@/components/ui/SurveyPopup.vue'
 import { useCheckDisableMouseover } from '@/composables/macCssFix.js'
+import { useAdBlocker } from '@/composables/use-ad-blocker.ts'
 import { useAppEvent } from '@/composables/use-app-event'
 import { useAppSettings } from '@/composables/use-app-settings.ts'
 import { useError } from '@/composables/use-error.js'
@@ -347,10 +348,17 @@ const hasPlus = computed(
 		(hasMidasBadge(credentials.value.user) ||
 			hasActivePride26Midas(authenticatedModrinthUser.value?.campaigns?.pride_26)),
 )
+const adBlocker = useAdBlocker()
 const showAd = computed(
-	() => sidebarVisible.value && !hasPlus.value && credentials.value !== undefined,
+	() =>
+		!adBlocker.blocked &&
+		sidebarVisible.value &&
+		!hasPlus.value &&
+		credentials.value !== undefined,
 )
-const adConsentAvailable = computed(() => credentials.value !== undefined && !hasPlus.value)
+const adConsentAvailable = computed(
+	() => !adBlocker.blocked && credentials.value !== undefined && !hasPlus.value,
+)
 providePageContext({
 	hierarchicalSidebarAvailable: ref(true),
 	showAds: showAd,
@@ -659,7 +667,7 @@ const messages = defineMessages({
 })
 
 function handleAdsConsentRequired(required) {
-	if (!required) {
+	if (!required || adBlocker.blocked) {
 		if (adsConsentPopupId !== null) {
 			popupNotificationManager.removeNotification(adsConsentPopupId)
 			adsConsentPopupId = null
@@ -1420,6 +1428,7 @@ onMounted(() => {
 		})
 
 	void livelyWallpaper.hydrateWallpaper()
+	void adBlocker.hydrateAdBlocker()
 
 	error.setErrorModal(errorModal.value)
 	error.setMinecraftAuthErrorModal(minecraftAuthErrorModal.value)

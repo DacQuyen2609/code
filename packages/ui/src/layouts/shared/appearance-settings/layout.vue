@@ -179,6 +179,7 @@ const sidebarPreferenceValues = sidebarPreferences?.value
 						/>
 					</template>
 				</AppearanceSettingRow>
+				<slot name="after-toggles" />
 			</div>
 		</div>
 	</div>

@@ -10,6 +10,7 @@ use tokio::sync::{RwLock, oneshot};
 
 pub struct AdsState {
     pub shown: bool,
+    pub blocked: bool,
     pub visibility_holds: usize,
     pub consent_required: bool,
     pub consent_notification_enabled: bool,
@@ -20,6 +21,46 @@ pub struct AdsState {
     pub pending_debug_state: Option<oneshot::Sender<serde_json::Value>>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct BlockAdsConfig {
+    blocked: bool,
+}
+
+fn block_ads_config_path<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> Option<std::path::PathBuf> {
+    app.path()
+        .app_data_dir()
+        .ok()
+        .map(|dir| dir.join("block-ads.json"))
+}
+
+fn read_ads_blocked_sync<R: Runtime>(app: &tauri::AppHandle<R>) -> bool {
+    let Some(path) = block_ads_config_path(app) else {
+        return false;
+    };
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<BlockAdsConfig>(&raw).ok())
+        .map(|cfg| cfg.blocked)
+        .unwrap_or(false)
+}
+
+async fn write_ads_blocked<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    blocked: bool,
+) -> crate::api::Result<()> {
+    let path = block_ads_config_path(app)
+        .ok_or_else(|| std::io::Error::other("Missing app data directory"))?;
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+    let json = serde_json::to_string(&BlockAdsConfig { blocked })
+        .map_err(|err| std::io::Error::other(err.to_string()))?;
+    tokio::fs::write(&path, json).await?;
+    Ok(())
+}
+
 const AD_LINK: &str = "https://modrinth.com/wrapper/app-ads-cookie";
 const APP_TITLE_BAR_HEIGHT: f32 = 48.0;
 const ADS_DEBUG_STATE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -27,7 +68,9 @@ const ADS_DEBUG_STATE_TIMEOUT: Duration = Duration::from_secs(3);
 pub(super) const OCCLUDED_AREA_THRESHOLD: f64 = 0.5;
 
 fn should_show_ads_webview(state: &AdsState) -> bool {
-    state.shown && (state.visibility_holds == 0 || state.consent_overlay_shown)
+    !state.blocked
+        && state.shown
+        && (state.visibility_holds == 0 || state.consent_overlay_shown)
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -272,8 +315,10 @@ fn sync_webview_visibility_for_main_window<R: Runtime>(
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     tauri::plugin::Builder::<R>::new("ads")
         .setup(|app, _api| {
+            let blocked = read_ads_blocked_sync(app);
             app.manage(RwLock::new(AdsState {
-                shown: true,
+                shown: !blocked,
+                blocked,
                 visibility_holds: 0,
                 consent_required: false,
                 consent_notification_enabled: false,
@@ -294,7 +339,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
                         .state::<RwLock<AdsState>>()
                         .try_read()
                         .map(|state| {
-                            state.shown
+                            !state.blocked
+                                && state.shown
                                 && state.visibility_holds == 0
                                 && !state.consent_required
                                 && !state.consent_overlay_shown
@@ -372,6 +418,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             get_ads_personalization,
             get_ads_debug_state,
             report_ads_debug_state,
+            get_ads_blocked,
+            set_ads_blocked,
         ])
         .build()
 }
@@ -482,6 +530,14 @@ pub async fn init_ads_window<R: Runtime>(
 
     let state = app.state::<RwLock<AdsState>>();
     let mut state = state.write().await;
+
+    if state.blocked {
+        state.shown = false;
+        state.consent_required = false;
+        state.consent_notification_enabled = false;
+        state.consent_overlay_shown = false;
+        return Ok(());
+    }
 
     if override_shown {
         state.shown = true;
@@ -673,7 +729,8 @@ pub async fn init_ads_window<R: Runtime>(
         // });
     }
 
-    if state.shown
+    if !state.blocked
+        && state.shown
         && state.consent_required
         && state.consent_notification_enabled
     {
@@ -711,6 +768,7 @@ pub async fn update_ads_window_hold<R: Runtime>(
 
     if !acquire
         && state.visibility_holds == 0
+        && !state.blocked
         && state.shown
         && state.consent_required
         && state.consent_notification_enabled
@@ -758,12 +816,18 @@ pub async fn show_ads_consent_ui<R: Runtime>(
         let state = app.state::<RwLock<AdsState>>();
         let mut state = state.write().await;
 
-        // Preserve pending consent while the sidebar is hidden, but keep all visibility
-        // changes gated by `state.shown` so consent events cannot re-enable hidden ads.
-        state.consent_required = true;
-        state.consent_notification_enabled = notification_enabled;
-        state.consent_overlay_shown = false;
-        show_notification = state.shown && notification_enabled;
+        if state.blocked {
+            state.consent_required = false;
+            state.consent_notification_enabled = false;
+            state.consent_overlay_shown = false;
+        } else {
+            // Preserve pending consent while the sidebar is hidden, but keep all visibility
+            // changes gated by `state.shown` so consent events cannot re-enable hidden ads.
+            state.consent_required = true;
+            state.consent_notification_enabled = notification_enabled;
+            state.consent_overlay_shown = false;
+            show_notification = state.shown && notification_enabled;
+        }
 
         sync_ads_webview_visibility(
             &app,
@@ -785,7 +849,7 @@ pub async fn expand_ads_consent_webview<R: Runtime>(
         let state = app.state::<RwLock<AdsState>>();
         let mut state = state.write().await;
 
-        if !state.consent_required {
+        if state.blocked || !state.consent_required {
             return Ok(());
         }
 
@@ -812,6 +876,10 @@ pub async fn open_ads_consent_preferences<R: Runtime>(
         let state = app.state::<RwLock<AdsState>>();
         let mut state = state.write().await;
 
+        if state.blocked {
+            return Ok(());
+        }
+
         if !state.consent_required {
             state.consent_notification_enabled = false;
         }
@@ -832,7 +900,7 @@ pub async fn finish_ads_consent_flow<R: Runtime>(
     if let Some(webview) = app.webviews().get("ads-window") {
         let state = app.state::<RwLock<AdsState>>();
         let mut state = state.write().await;
-        let should_reload_ads = state.consent_required;
+        let should_reload_ads = !state.blocked && state.consent_required;
 
         state.consent_required = false;
         state.consent_notification_enabled = false;
@@ -863,7 +931,8 @@ pub async fn should_show_ads_consent_popup<R: Runtime>(
     let state = app.state::<RwLock<AdsState>>();
     let state = state.read().await;
 
-    Ok(state.shown
+    Ok(!state.blocked
+        && state.shown
         && state.consent_required
         && state.consent_notification_enabled)
 }
@@ -883,7 +952,8 @@ pub async fn perform_ads_consent_action<R: Runtime>(
     let state = app.state::<RwLock<AdsState>>();
     let should_perform = {
         let state = state.read().await;
-        state.shown
+        !state.blocked
+            && state.shown
             && state.consent_required
             && state.consent_notification_enabled
     };
@@ -976,6 +1046,49 @@ pub async fn report_ads_debug_state<R: Runtime>(
 
     if let Some(tx) = state.write().await.pending_debug_state.take() {
         let _ = tx.send(debug_state);
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_ads_blocked<R: Runtime>(
+    app: tauri::AppHandle<R>,
+) -> crate::api::Result<bool> {
+    let state = app.state::<RwLock<AdsState>>();
+    let state = state.read().await;
+    Ok(state.blocked)
+}
+
+#[tauri::command]
+pub async fn set_ads_blocked<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    blocked: bool,
+) -> crate::api::Result<()> {
+    write_ads_blocked(&app, blocked).await?;
+
+    let ads_webview = {
+        let state = app.state::<RwLock<AdsState>>();
+        let mut state = state.write().await;
+        state.blocked = blocked;
+        if blocked {
+            state.shown = false;
+            state.consent_required = false;
+            state.consent_notification_enabled = false;
+            state.consent_overlay_shown = false;
+            app.webviews().get("ads-window").cloned()
+        } else {
+            None
+        }
+    };
+
+    if let Some(webview) = ads_webview {
+        let _ = webview.hide();
+        let _ = webview.close();
+    }
+
+    if blocked {
+        emit_ads_consent_required(false);
     }
 
     Ok(())

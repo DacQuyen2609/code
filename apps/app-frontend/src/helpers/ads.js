@@ -57,3 +57,11 @@ export async function open_ads_link(path, origin) {
 export async function get_ads_debug_state() {
 	return await invoke('plugin:ads|get_ads_debug_state')
 }
+
+export async function get_ads_blocked() {
+	return await invoke('plugin:ads|get_ads_blocked')
+}
+
+export async function set_ads_blocked(blocked) {
+	return await invoke('plugin:ads|set_ads_blocked', { blocked })
+}

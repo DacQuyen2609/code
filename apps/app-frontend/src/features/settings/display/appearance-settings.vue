@@ -1,14 +1,18 @@
 <script setup lang="ts">
 import {
 	AppearanceSettingsLayout,
+	defineMessages,
 	injectAuth,
 	injectUserPreferences,
 	provideAppearanceSettings,
+	Toggle,
 	useSavable,
+	useVIntl,
 } from '@modrinth/ui'
 import { platform } from '@tauri-apps/plugin-os'
 import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 
+import { useAdBlocker } from '@/composables/use-ad-blocker.ts'
 import { useAppSettings } from '@/composables/use-app-settings.ts'
 import {
 	type LivelyWallpaperConfig,
@@ -22,13 +26,27 @@ import { type AppSettings, get, set } from '@/helpers/settings.ts'
 import LivelyWallpaperSettings from './lively-wallpaper-settings.vue'
 import UiThemeSelector from './ui-theme-selector.vue'
 
+const { formatMessage } = useVIntl()
 const theme = useTheme()
 const appSettings = useAppSettings()
 const livelyWallpaper = useLivelyWallpaper()
+const adBlocker = useAdBlocker()
 const auth = injectAuth()
 const { updatePreferences } = injectUserPreferences()
 const settingsModal = injectAppSettingsModal()
 const os = platform()
+
+const messages = defineMessages({
+	blockAdsTitle: {
+		id: 'app.appearance-settings.block-ads.title',
+		defaultMessage: 'Block ADS',
+	},
+	blockAdsDescription: {
+		id: 'app.appearance-settings.block-ads.description',
+		defaultMessage:
+			'Hide the sidebar advertisement container and disable background ad loading in the desktop app.',
+	},
+})
 
 type AppearanceSettingsState = {
 	theme: ColorTheme
@@ -36,6 +54,7 @@ type AppearanceSettingsState = {
 	syncAcrossDevices: boolean
 	advancedRendering: boolean
 	nativeDecorations: boolean
+	blockAds: boolean
 	wallpaperFilePath: string | null
 	wallpaperFileName: string | null
 	wallpaperKind: LivelyWallpaperKind | null
@@ -52,6 +71,7 @@ function getAppearanceSettingsState(): AppearanceSettingsState {
 		syncAcrossDevices: theme.syncAcrossDevices,
 		advancedRendering: theme.advancedRendering,
 		nativeDecorations: appSettings.nativeDecorations,
+		blockAds: adBlocker.blocked,
 		wallpaperFilePath: livelyWallpaper.preferred.filePath,
 		wallpaperFileName: livelyWallpaper.preferred.fileName,
 		wallpaperKind: livelyWallpaper.preferred.kind,
@@ -142,6 +162,10 @@ const { saved, current, changes, saving, hasChanges, reset, save } = useSavable(
 			livelyWallpaper.setPreview(null)
 			await livelyWallpaper.cleanupUnusedWallpapers(nextWallpaper.filePath)
 		}
+
+		if (appearanceChanges.blockAds !== undefined) {
+			await adBlocker.setBlocked(value.blockAds)
+		}
 	},
 )
 
@@ -173,6 +197,10 @@ function setAdvancedRendering(enabled: boolean): void {
 
 function setNativeDecorations(enabled: boolean): void {
 	current.value.nativeDecorations = enabled
+}
+
+function setBlockAds(enabled: boolean): void {
+	current.value.blockAds = enabled
 }
 
 watch(
@@ -287,6 +315,26 @@ provideAppearanceSettings({
 				:model-value="currentWallpaperConfig"
 				@update:model-value="updateWallpaperConfig"
 			/>
+		</template>
+		<template #after-toggles>
+			<div class="flex items-center justify-between gap-4">
+				<div class="min-w-0">
+					<h2 id="block-ads-label" class="m-0 text-lg font-semibold text-contrast">
+						{{ formatMessage(messages.blockAdsTitle) }}
+					</h2>
+					<p class="m-0 mt-1 text-secondary">
+						{{ formatMessage(messages.blockAdsDescription) }}
+					</p>
+				</div>
+				<div class="shrink-0">
+					<Toggle
+						id="block-ads"
+						:model-value="current.blockAds"
+						aria-labelledby="block-ads-label"
+						@update:model-value="setBlockAds"
+					/>
+				</div>
+			</div>
 		</template>
 	</AppearanceSettingsLayout>
 </template>
