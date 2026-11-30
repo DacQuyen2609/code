@@ -230,3 +230,28 @@
 - `npx --yes pnpm@12.11.2 exec turbo run build --filter=@modrinth/app-frontend`: **PASS** (`Tasks: 3 successful, 3 total`, built in `11.08s`, `Time: 12.729s`, exit `0`).
 - `git diff --name-only 26ca260a5`: confirmed only `apps/app-frontend/src/assets/stylesheets/liquid-glass.scss` was modified (zero changes in `Default` theme or `apps/frontend`).
 - Interactive visual verification inside `pnpm app:dev` on Windows Edge WebView2 (both with Lively Wallpaper OFF and over bright/white wallpapers) remains for user inspection.
+
+---
+
+## Final UI Sweep (`polish(liquid-glass)` after `7a8046317`)
+
+### Fixes Applied (`apps/app-frontend/src/assets/stylesheets/liquid-glass.scss` Only)
+1. **Primary Colored CTA Buttons & Adjacent Overflow Icon Triggers:**
+   - Replaced flat opaque `background-color: var(--button-color)` on `[data-button].button-frame--colored` and `.btn:is(.btn-primary, .btn-danger)` (covering `↓ Install`, Skin `Edit`/`Delete`, `+ New instance`, `Play`/`Stop`, `+ New server`, `ConfirmModal` CTAs) with translucent jewel-tinted `color-mix(...)` Liquid Glass fills + `--lg-backdrop-pill`, masked `1px` specular top-to-accent rim (`::before`), crisp white contrast with `--lg-colored-btn-text-shadow`, `filter: none !important` hover elevation, and rAF `--mx`/`--my` pointer sheen.
+   - Styled quiet overflow triggers adjacent to header CTA groups (`⋮` next to `↓ Install` or instance actions) as circular crystal-clear glass capsules at rest (`[data-button].button-frame--colored + [data-button].button-frame--quiet`, `[data-button].button-frame--base + [data-button].button-frame--quiet[aria-haspopup='menu']`, and `[aria-expanded='true']`).
+2. **Dropdowns, Popovers & Inset Floating Highlight Pills (`Combobox`, `MultiSelect`, `DropdownFilterBar`, `ButtonMenuPanel`):**
+   - Calibrated `--lg-popover-bg` (`rgba(15, 21, 32, 0.36)` Dark / `rgba(250, 252, 255, 0.62)` Light / `rgba(10, 13, 20, 0.44)` OLED / `rgba(24, 28, 21, 0.44)` Retro) and `--lg-backdrop-popover` (`blur(6px)`) to match trigger pill clarity, and aligned `[role='menu'].fixed.rounded-[14px]::before` clip geometry.
+   - Converted full-bleed menu rows inside `Combobox`, `MultiSelect` (both flex and virtualized lists), and `DropdownFilterBar` into inset `10px`-rounded floating Liquid Glass pills (`padding: 0.375rem; gap: 2px` on option containers, inset `0.375rem` horizontal dividers) with emerald-tinted selected pills and bright legible selected text across all 4 color modes.
+3. **Tooltips & Harmonized Arrows (`Tooltip.vue`, `FloatingMenu.vue`, legacy `floating-vue`):**
+   - Added `--lg-tooltip-bg`, lightened `--lg-popover-arrow-bg` (`rgba(15, 21, 32, 0.38)` Dark / `rgba(252, 253, 255, 0.68)` Light / `rgba(10, 13, 20, 0.46)` OLED / `rgba(24, 28, 21, 0.46)` Retro), fixed `.v-popper__inner.v-popper--theme-tooltip` / `.v-popper__inner.v-popper--theme-dismissable-prompt` / `.v-popper--theme-tooltip .v-popper__inner` selector matching, and harmonized `.tooltip-arrow` + `--_popper-arrow-*` tokens so tooltips and their arrows render as unified crystal-clear `blur(6px)` glass capsules with zero opaque black triangle.
+4. **Skins Page — Transparent Skin Cards, `+ Add skin` Dropzone & Active Badges:**
+   - Upgraded `.skin-button` to `@include lg-optical-card-surface(20px, true)` with `background: transparent !important` and `filter: none !important` (overriding scoped `SkinButton.vue` opaque `var(--surface-3)` / `var(--surface-4)` hover/selected rules) so Lively Wallpapers shine clearly behind every 3D Minecraft skin model across resting, hover (`--lg-card-rim-pointer-layer`), and selected (`--lg-skin-card-selected-bg`) states.
+   - Upgraded the `.skin-layout div.rounded-[20px].border-dashed` (`+ Add skin / Drag and drop`) tile to clipped `clip-path: inset(0 round 20px)` crystal-clear optical glass with luminous dashed borders, hover lift, press compression, `bg-brand-highlight` drag-active styling, and `@media (prefers-reduced-motion: reduce)` guards.
+   - Refined the active checkmark (`✓`) badge into a translucent emerald Liquid Glass circle with luminous white check and soft glow on the equipped dot.
+5. **Fallback Parity:** Updated `@mixin lg-opaque-fallback-surfaces` with solid high-contrast button fallbacks, `--lg-skin-card-selected-bg` / `--lg-tooltip-bg` / `--lg-popover-arrow-bg`, and `.skin-button::after { display: none; }`.
+
+### Verification
+- `npx --yes pnpm@12.11.2 prepr:frontend:app`: **PASS** (`Tasks: 11 successful, 11 total`, `Time: 38.013s`, exit `0`; `0` ESLint errors).
+- `npx --yes pnpm@12.11.2 exec turbo run build --filter=@modrinth/app-frontend`: **PASS** (`Tasks: 3 successful, 3 total`, `vue-tsc --noEmit && vite build`, `4336 modules transformed`, built in `18.47s`, `Time: 21.127s`, exit `0`).
+- `git diff --name-only 7a8046317` (prior to updating this handoff): confirmed only `apps/app-frontend/src/assets/stylesheets/liquid-glass.scss` was modified (zero changes to `Default` theme, `apps/frontend`, `packages/ui`, or `apps/app`).
+- Live interactive visual verification in `pnpm app:dev` on Windows Edge WebView2 (Project Detail CTAs/overflow menu, Browse `Sort by` / `View` dropdowns, Skins cards / `+ Add skin` / `"Steve"` tooltip, Library / Modals / Confirm dialogs, over both bright wallpapers and no-wallpaper dark/OLED backgrounds) remains for user inspection.
