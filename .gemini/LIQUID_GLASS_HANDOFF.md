@@ -255,3 +255,22 @@
 - `npx --yes pnpm@12.11.2 exec turbo run build --filter=@modrinth/app-frontend`: **PASS** (`Tasks: 3 successful, 3 total`, `vue-tsc --noEmit && vite build`, `4336 modules transformed`, built in `18.47s`, `Time: 21.127s`, exit `0`).
 - `git diff --name-only 7a8046317` (prior to updating this handoff): confirmed only `apps/app-frontend/src/assets/stylesheets/liquid-glass.scss` was modified (zero changes to `Default` theme, `apps/frontend`, `packages/ui`, or `apps/app`).
 - Live interactive visual verification in `pnpm app:dev` on Windows Edge WebView2 (Project Detail CTAs/overflow menu, Browse `Sort by` / `View` dropdowns, Skins cards / `+ Add skin` / `"Steve"` tooltip, Library / Modals / Confirm dialogs, over both bright wallpapers and no-wallpaper dark/OLED backgrounds) remains for user inspection.
+
+---
+
+## Screenshots & Hosting Centered Glass Cards (`polish(liquid-glass)` after `8a62fd1ee`)
+
+### Changes Applied (`apps/app-frontend/src/components/ui/screenshots-page/index.vue` & `apps/app-frontend/src/assets/stylesheets/liquid-glass.scss` Only)
+1. **Screenshots Empty State Card:**
+   - Added inert `data-screenshots-empty-state` markers to the 3 `<EmptyState>` states in `apps/app-frontend/src/components/ui/screenshots-page/index.vue` (`Default` theme untouched; zero image/SVG assets deleted).
+   - Under `html[data-ui-theme='liquid-glass']`, hid `> .h-[200px]` (the dark illustration SVG) and wrapped `EmptyState` (`No screenshots yet` + `Screenshots you take in-game will appear here.`) inside a compact, horizontally & vertically centered `@include lg-optical-card-surface(20px, true)` card with luminous hairline border, `--lg-card-text-shadow` / `--lg-card-meta-text-shadow`, and zero square corner bleed.
+2. **Hosting Promo Card & Feature Icon Pills:**
+   - Scoped under `html[data-ui-theme='liquid-glass'] .hosting-servers-shell [data-pyro-server-list-root]:has(.feature-icon)`: hid the right-side dark promo mockup container (`[inert][aria-hidden='true'] { display: none !important; }`) and collapsed the 2-column layout into a responsive single-column `@include lg-optical-card-surface(24px, true)` card (`max-width: 34rem`, `margin-block: auto`) with `Already have a server?` + `Sign in to Modrinth` separated by a subtle top glass hairline inside the card.
+   - Replaced the dark promo textures inside `.feature-icon` (`One-click mod installs`, `Simple setup`, `Play with friends`) with translucent emerald Liquid Glass pills (`--lg-brand-pill-bg`, `--lg-brand-pill-shadow`, plus `.light-mode` and `.retro-mode` contrast overrides), and tightened contrast/text shadows across headings, body, and subtitles.
+   - Added `[data-screenshots-empty-state]::after` and `.hosting-servers-shell [data-pyro-server-list-root] > .grow > .max-w-[56rem]::after` to `@mixin lg-opaque-fallback-surfaces` and added both cards to `@media (prefers-reduced-motion: reduce)`.
+
+### Verification
+- `npx --yes pnpm@12.11.2 prepr:frontend:app`: **PASS** (`Tasks: 11 successful, 11 total`, `Time: 38.279s`, exit `0`; `0` ESLint errors).
+- `npx --yes pnpm@12.11.2 exec turbo run build --filter=@modrinth/app-frontend`: **PASS** (`Tasks: 3 successful, 3 total`, `vue-tsc --noEmit && vite build`, `4336 modules transformed`, built in `15.34s`, `Time: 31.574s`, exit `0`).
+- `git diff --name-only 8a62fd1ee` (prior to updating this handoff): confirmed only `apps/app-frontend/src/components/ui/screenshots-page/index.vue` and `apps/app-frontend/src/assets/stylesheets/liquid-glass.scss` were modified (zero changes in `Default` theme, `packages/ui`, `apps/frontend`, or `apps/app`, and zero deleted image assets).
+- Live interactive visual verification in `pnpm app:dev` on Windows Edge WebView2 (across both small windowed and maximized fullscreen dimensions, over bright/white wallpapers and dark no-wallpaper backgrounds) remains for user inspection.

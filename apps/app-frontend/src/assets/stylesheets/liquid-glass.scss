@@ -234,6 +234,8 @@
 	.floating-action-bar > [role='toolbar']::after,
 	.skin-demo-floating-bar::after,
 	.skin-button::after,
+	[data-screenshots-empty-state]::after,
+	.hosting-servers-shell [data-pyro-server-list-root] > .grow > .max-w-\[56rem\]::after,
 	.project-card-container > div.border-surface-4.bg-surface-3.rounded-2xl::after,
 	[data-library-instance-card]::after,
 	.app-viewport .clickable-card.rounded-\[20px\]::after,
@@ -1990,6 +1992,131 @@ html[data-ui-theme='liquid-glass'] {
 		}
 	}
 
+	[data-screenshots-empty-state] {
+		@include lg-optical-card-surface(20px, true);
+		width: fit-content;
+		min-width: min(100%, 22rem);
+		max-width: min(100%, 30rem);
+		margin-inline: auto;
+		padding: clamp(1.5rem, 3.5vw, 2.25rem) clamp(1.5rem, 4.5vw, 2.75rem);
+		border-radius: 20px;
+		border: 1px solid var(--lg-border);
+		text-shadow: var(--lg-card-text-shadow);
+
+		> .h-\[200px\] {
+			display: none;
+		}
+
+		> .flex.flex-col {
+			gap: 0.5rem;
+		}
+
+		.text-2xl {
+			color: var(--color-contrast);
+			text-shadow: var(--lg-card-text-shadow);
+			letter-spacing: -0.015em;
+		}
+
+		.text-secondary {
+			color: var(--color-base);
+			text-shadow: var(--lg-card-meta-text-shadow);
+			line-height: 1.5;
+		}
+
+		.mt-8 {
+			margin-top: 1.5rem;
+		}
+	}
+
+	.hosting-servers-shell [data-pyro-server-list-root]:has(.feature-icon) {
+		padding-block: 1.5rem;
+
+		[inert][aria-hidden='true'] {
+			display: none !important;
+		}
+
+		> .grow > .max-w-\[56rem\] {
+			@include lg-optical-card-surface(24px, true);
+			width: 100%;
+			max-width: 34rem;
+			height: auto !important;
+			margin-block: auto;
+			padding: clamp(1.5rem, 4vw, 2.25rem) clamp(1.5rem, 4.5vw, 2.5rem);
+			border-radius: 24px;
+			border: 1px solid var(--lg-border);
+			justify-content: center;
+			gap: 1.75rem;
+			text-shadow: var(--lg-card-text-shadow);
+
+			> .flex-wrap {
+				flex-grow: 0;
+				flex-direction: column;
+				align-items: stretch;
+				gap: 0;
+
+				> .max-w-\[20rem\] {
+					max-width: 100%;
+					margin: 0;
+					gap: 1.5rem;
+
+					> .flex-wrap {
+						gap: 0.75rem;
+						padding-top: 0.25rem;
+					}
+				}
+			}
+
+			> .text-center {
+				padding-top: 1.5rem;
+				border-top: 1px solid var(--lg-border-subtle);
+				gap: 0.75rem;
+			}
+
+			h1.text-contrast {
+				color: var(--color-contrast);
+				text-shadow: var(--lg-card-text-shadow);
+				letter-spacing: -0.02em;
+			}
+
+			p.text-contrast {
+				color: var(--color-contrast);
+				text-shadow: var(--lg-card-text-shadow);
+			}
+
+			p.text-primary {
+				color: var(--color-base);
+				text-shadow: var(--lg-card-meta-text-shadow);
+			}
+
+			p.text-secondary {
+				color: var(--color-base);
+				opacity: 0.92;
+				text-shadow: var(--lg-card-meta-text-shadow);
+			}
+
+			.feature-icon {
+				background: var(--lg-brand-pill-bg) !important;
+				border-color: color-mix(
+					in srgb,
+					var(--color-brand) 58%,
+					var(--lg-border-strong)
+				) !important;
+				box-shadow: var(--lg-brand-pill-shadow) !important;
+				color: color-mix(in srgb, var(--color-brand) 88%, white 18%);
+
+				.feature-icon-gradient,
+				.feature-icon-shade,
+				> img {
+					display: none;
+				}
+
+				.feature-icon-glyph {
+					filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
+				}
+			}
+		}
+	}
+
 	.app-viewport a[href='https://modrinth.com/hosting'].flex.items-center.gap-1 {
 		padding: 0.5625rem 1rem;
 		border-radius: 14px;
@@ -3239,6 +3366,14 @@ html[data-ui-theme='liquid-glass'] {
 			}
 		}
 
+		.hosting-servers-shell .feature-icon {
+			color: var(--color-green-800) !important;
+
+			.feature-icon-glyph {
+				filter: none;
+			}
+		}
+
 		[role='radiogroup'] > .indicator[data-tone='green'] ~ [role='radio'][aria-checked='true'],
 		.modal-container
 			> .modal-body
@@ -3304,6 +3439,7 @@ html[data-ui-theme='liquid-glass'] {
 		[data-button].button-frame--outlined.\!text-brand > svg,
 		[data-button].button-frame--outlined.\!text-green,
 		[data-button].button-frame--outlined.\!text-green > svg,
+		.hosting-servers-shell .feature-icon,
 		.app-grid-navbar .nav-button.router-link-active {
 			color: var(--color-green) !important;
 		}
@@ -3444,6 +3580,8 @@ html[data-ui-theme='liquid-glass'] {
 		.app-viewport .clickable-card.rounded-\[20px\],
 		.skin-button,
 		.skin-layout div.rounded-\[20px\].border-dashed,
+		[data-screenshots-empty-state],
+		.hosting-servers-shell [data-pyro-server-list-root] > .grow > .max-w-\[56rem\],
 		[data-library-instance-card],
 		.app-viewport .card-shadow.bg-bg-raised.rounded-xl,
 		.app-viewport .button-base.bg-bg-raised,
@@ -3489,6 +3627,8 @@ html[data-ui-theme='liquid-glass'] {
 		.app-viewport .clickable-card.rounded-\[20px\],
 		.skin-button,
 		.skin-layout div.rounded-\[20px\].border-dashed,
+		[data-screenshots-empty-state],
+		.hosting-servers-shell [data-pyro-server-list-root] > .grow > .max-w-\[56rem\],
 		[data-library-instance-card],
 		.app-viewport .card-shadow.bg-bg-raised.rounded-xl {
 			transition: none !important;

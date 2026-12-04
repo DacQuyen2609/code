@@ -1509,6 +1509,7 @@ onBeforeUnmount(() => {
 		<ReadyTransition :pending="screenshotsReadyPending">
 			<EmptyState
 				v-if="screenshotsError"
+				data-screenshots-empty-state
 				type="error"
 				:heading="formatMessage(messages.errorHeading)"
 				:description="screenshotsError.message"
@@ -1522,12 +1523,14 @@ onBeforeUnmount(() => {
 
 			<EmptyState
 				v-else-if="screenshots.length === 0 && !groupIdPendingNameEdit"
+				data-screenshots-empty-state
 				type="no-images"
 				:heading="formatMessage(messages.emptyHeading)"
 				:description="formatMessage(messages.emptyDescription)"
 			/>
 			<EmptyState
 				v-else-if="filteredScreenshots.length === 0 && !groupIdPendingNameEdit"
+				data-screenshots-empty-state
 				type="no-images"
 				:heading="formatMessage(messages.noResultsHeading)"
 				:description="formatMessage(messages.noResultsDescription)"
