@@ -283,6 +283,23 @@ function onReducedMotionChange() {
 	syncTarget(false)
 }
 
+function hasNavButtonMutation(records: MutationRecord[]): boolean {
+	for (const record of records) {
+		for (const nodes of [record.addedNodes, record.removedNodes]) {
+			for (const node of nodes) {
+				if (
+					node instanceof HTMLElement &&
+					node !== lensEl.value &&
+					(node.matches('.nav-button') || node.querySelector('.nav-button') !== null)
+				) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 onMounted(async () => {
 	await nextTick()
 	if (isDisposed) return
@@ -293,7 +310,8 @@ onMounted(async () => {
 	hostEl.addEventListener('click', onHostClickCapture, { capture: true, passive: true })
 	reducedMotionQuery?.addEventListener('change', onReducedMotionChange)
 
-	mutationObserver = new MutationObserver(() => {
+	mutationObserver = new MutationObserver((records) => {
+		if (!hasNavButtonMutation(records)) return
 		geometryCache = new WeakMap()
 		scheduleSync(false)
 	})

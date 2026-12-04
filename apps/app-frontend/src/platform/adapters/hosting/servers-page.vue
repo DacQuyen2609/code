@@ -3,22 +3,28 @@ import type { Labrinth } from '@modrinth/api-client'
 import { ServerStackIcon } from '@modrinth/assets'
 import { injectModrinthClient, ServersManagePageIndex } from '@modrinth/ui'
 import { useQuery } from '@tanstack/vue-query'
-import { computed } from 'vue'
+import { computed, onActivated } from 'vue'
 
 import { config } from '@/config'
 import { useRootBreadcrumb } from '@/shared/breadcrumbs'
+
+defineOptions({
+	name: 'HostingServersPage',
+})
 
 const stripePublishableKey = (config.stripePublishableKey as string) || ''
 
 const client = injectModrinthClient()
 
-useRootBreadcrumb({
+const breadcrumb = useRootBreadcrumb({
 	slot: 'root',
 	id: 'servers',
 	label: 'Hosting',
 	to: '/hosting/manage/',
 	visual: { type: 'icon', component: ServerStackIcon },
 })
+
+onActivated(breadcrumb.reset)
 
 const { data: products } = useQuery({
 	queryKey: ['billing', 'products'],

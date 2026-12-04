@@ -19,6 +19,8 @@ let loadedVideoUrl: string | null = null
 watchEffect(() => {
 	if (typeof document !== 'undefined') {
 		document.documentElement.dataset.hasWallpaper = wallpaper.hasWallpaper ? 'true' : 'false'
+		document.documentElement.dataset.wallpaperKind =
+			wallpaper.hasWallpaper && wallpaper.active.kind ? wallpaper.active.kind : 'none'
 	}
 })
 
@@ -395,6 +397,9 @@ onBeforeUnmount(() => {
 	unlistenFocus?.()
 	unlistenFocus = null
 	clearGestureUnlock()
+	if (typeof document !== 'undefined') {
+		delete document.documentElement.dataset.wallpaperKind
+	}
 })
 </script>
 

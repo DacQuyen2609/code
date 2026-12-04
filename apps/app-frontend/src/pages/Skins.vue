@@ -24,7 +24,16 @@ import {
 import { arrayBufferToBase64 } from '@modrinth/utils'
 import { useQuery } from '@tanstack/vue-query'
 import { computedAsync } from '@vueuse/core'
-import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import {
+	computed,
+	onActivated,
+	onDeactivated,
+	onMounted,
+	onUnmounted,
+	ref,
+	useTemplateRef,
+	watch,
+} from 'vue'
 
 import EarsModIcon from '@/assets/skins/ears-mod.png'
 import EditSkinModal from '@/components/ui/skin/EditSkinModal.vue'
@@ -33,7 +42,13 @@ import { useAppSettings } from '@/composables/use-app-settings.ts'
 import { handleSevereError } from '@/composables/use-error.js'
 import { injectMinecraftAccounts } from '@/features/minecraft-accounts/context'
 import { deleteLegacySkinPreviewStorage } from '@/features/skins/legacy-preview-storage'
-import { check_reachable, get_default_user, login as login_flow, users } from '@/helpers/auth'
+import {
+	check_reachable,
+	get_default_user,
+	login as login_flow,
+	onMinecraftAuthChanged,
+	users,
+} from '@/helpers/auth'
 import { listenNativeDragDrop, type NativeDragDropEvent } from '@/helpers/native-drag-drop'
 import type { Cape, Skin, SkinTextureUrl } from '@/helpers/skins.ts'
 import {
@@ -56,7 +71,11 @@ import { getSkinEars } from '@/platform/app-lib/skins/commands'
 import { useRootBreadcrumb } from '@/shared/breadcrumbs'
 import { appMessages } from '@/utils/app-messages'
 
-useRootBreadcrumb({
+defineOptions({
+	name: 'SkinsPage',
+})
+
+const breadcrumb = useRootBreadcrumb({
 	slot: 'root',
 	id: 'skins',
 	label: 'Skin selector',
@@ -355,10 +374,16 @@ const hasPendingSkinChange = computed(
 	() => !skinsMatch(selectedSkin.value, originalSelectedSkin.value),
 )
 
-let userCheckInterval: number | null = null
 let pendingSkinRefreshTimeout: number | null = null
 let unlistenAddSkinDragDrop: UnlistenFn | null = null
+let unsubscribeMinecraftAuthChanged: UnlistenFn | null = null
 let isUnmounted = false
+let isActive = true
+let hasActivatedListeners = false
+let pendingUserCheckOnActivate = false
+let hasBeenDeactivated = false
+let isCheckingUserChanges = false
+let queuedUserCheck = false
 
 const isDraggingSkinFile = ref(false)
 const isAddSkinButtonDragActive = ref(false)
@@ -389,19 +414,25 @@ async function deleteSkin() {
 	}
 }
 
-async function loadCapes() {
+async function loadCapes(userPromise?: Promise<void>) {
 	try {
-		capes.value = (await get_available_capes()) ?? []
+		const loadedCapes = (await get_available_capes()) ?? []
+		if (isUnmounted) return
+		capes.value = loadedCapes
 	} catch (error) {
-		if (currentUser.value && error instanceof Error) {
+		await userPromise?.catch(() => undefined)
+		if (!isUnmounted && currentUser.value && error instanceof Error) {
 			handleError(error)
 		}
 	}
 }
 
-async function loadSkins() {
+async function loadSkins(userPromise?: Promise<void>) {
 	try {
 		const loadedSkins = (await get_available_skins()) ?? []
+		await userPromise?.catch(() => undefined)
+		if (isUnmounted) return
+
 		const loadedEquippedSkin = loadedSkins.find((s) => s.is_equipped)
 		const locallyKnownEquippedSkin =
 			originalSelectedSkin.value &&
@@ -421,7 +452,8 @@ async function loadSkins() {
 		selectedSkin.value = skins.value.find((s) => s.is_equipped) ?? null
 		originalSelectedSkin.value = selectedSkin.value
 	} catch (error) {
-		if (currentUser.value && error instanceof Error) {
+		await userPromise?.catch(() => undefined)
+		if (!isUnmounted && currentUser.value && error instanceof Error) {
 			handleError(error)
 		}
 	}
@@ -805,12 +837,12 @@ async function onSkinSaved(options: { applied: boolean; skin?: Skin; previousSki
 
 async function loadCurrentUser() {
 	try {
-		const defaultId = await get_default_user()
+		const [defaultId, allAccounts] = await Promise.all([get_default_user(), users()])
+		if (isUnmounted) return
 		currentUserId.value = defaultId
-
-		const allAccounts = await users()
-		currentUser.value = allAccounts.find((acc) => acc.profile.id === defaultId)
+		currentUser.value = allAccounts?.find((acc) => acc.profile.id === defaultId)
 	} catch (e) {
+		if (isUnmounted) return
 		handleError(e as Error)
 		currentUser.value = undefined
 		currentUserId.value = undefined
@@ -962,11 +994,12 @@ async function setupAddSkinDragDropListener() {
 	try {
 		const unlisten = await listenNativeDragDrop(handleAddSkinNativeDragDrop)
 
-		if (isUnmounted) {
+		if (!isActive || isUnmounted) {
 			unlisten()
 			return
 		}
 
+		unlistenAddSkinDragDrop?.()
 		unlistenAddSkinDragDrop = unlisten
 	} catch (error) {
 		handleError(error as Error)
@@ -1006,31 +1039,78 @@ watch(isSkinManagementReadOnly, (readOnly) => {
 	}
 })
 
-onMounted(() => {
+function onWindowFocus() {
+	if (isActive) {
+		void checkUserChanges()
+	}
+}
+
+function attachPageListeners() {
+	if (hasActivatedListeners || isUnmounted || !isActive) return
+	hasActivatedListeners = true
 	window.addEventListener('offline', onOffline)
 	window.addEventListener('online', onOnline)
-	userCheckInterval = window.setInterval(checkUserChanges, 250)
+	window.addEventListener('focus', onWindowFocus)
 	void setupAddSkinDragDropListener()
-	deleteLegacySkinPreviewStorage()
-})
+}
 
-onUnmounted(() => {
-	isUnmounted = true
+function detachPageListeners() {
+	if (!hasActivatedListeners) return
+	hasActivatedListeners = false
 	window.removeEventListener('offline', onOffline)
 	window.removeEventListener('online', onOnline)
-
-	if (userCheckInterval !== null) {
-		window.clearInterval(userCheckInterval)
-	}
-
-	if (pendingSkinRefreshTimeout !== null) {
-		window.clearTimeout(pendingSkinRefreshTimeout)
-		pendingSkinRefreshTimeout = null
-	}
+	window.removeEventListener('focus', onWindowFocus)
+	isDraggingSkinFile.value = false
+	isAddSkinButtonDragActive.value = false
 
 	if (unlistenAddSkinDragDrop) {
 		unlistenAddSkinDragDrop()
 		unlistenAddSkinDragDrop = null
+	}
+}
+
+onMounted(() => {
+	unsubscribeMinecraftAuthChanged = onMinecraftAuthChanged(() => {
+		if (isActive) {
+			void checkUserChanges()
+		} else {
+			pendingUserCheckOnActivate = true
+		}
+	})
+	if (isActive) {
+		attachPageListeners()
+	}
+	deleteLegacySkinPreviewStorage()
+})
+
+onActivated(() => {
+	isActive = true
+	offline.value = !navigator.onLine
+	breadcrumb.reset()
+	attachPageListeners()
+	if (pendingUserCheckOnActivate || hasBeenDeactivated) {
+		pendingUserCheckOnActivate = false
+		hasBeenDeactivated = false
+		void checkUserChanges()
+	}
+})
+
+onDeactivated(() => {
+	isActive = false
+	hasBeenDeactivated = true
+	detachPageListeners()
+})
+
+onUnmounted(() => {
+	isUnmounted = true
+	isActive = false
+	detachPageListeners()
+	unsubscribeMinecraftAuthChanged?.()
+	unsubscribeMinecraftAuthChanged = null
+
+	if (pendingSkinRefreshTimeout !== null) {
+		window.clearTimeout(pendingSkinRefreshTimeout)
+		pendingSkinRefreshTimeout = null
 	}
 })
 
@@ -1044,23 +1124,49 @@ function onOnline() {
 }
 
 async function checkUserChanges() {
+	if (isCheckingUserChanges || isUnmounted) {
+		if (isCheckingUserChanges) {
+			queuedUserCheck = true
+		}
+		return
+	}
+
+	isCheckingUserChanges = true
 	try {
 		const defaultId = await get_default_user()
+		if (isUnmounted) return
 		if (defaultId !== currentUserId.value) {
-			await minecraftAccounts.value?.refreshValues()
-			await loadCurrentUser()
-			await loadCapes()
-			await loadSkins()
+			const userLoadPromise = loadCurrentUser()
+			await Promise.all([
+				userLoadPromise,
+				loadCapes(userLoadPromise),
+				loadSkins(userLoadPromise),
+				minecraftAccounts.value?.refreshValues(),
+			])
 		}
 	} catch (error) {
-		if (currentUser.value && error instanceof Error) {
+		if (!isUnmounted && currentUser.value && error instanceof Error) {
 			handleError(error)
+		}
+	} finally {
+		isCheckingUserChanges = false
+		if (queuedUserCheck && !isUnmounted) {
+			queuedUserCheck = false
+			if (isActive) {
+				void checkUserChanges()
+			} else {
+				pendingUserCheckOnActivate = true
+			}
 		}
 	}
 }
 
-await Promise.all([loadCapes(), loadCurrentUser()])
-await loadSkins()
+const initialUserLoadPromise = loadCurrentUser()
+await Promise.all([
+	initialUserLoadPromise,
+	loadCapes(initialUserLoadPromise),
+	loadSkins(initialUserLoadPromise),
+])
 </script>
 
 <template>

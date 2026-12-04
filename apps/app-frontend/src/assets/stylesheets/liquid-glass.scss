@@ -415,6 +415,12 @@ html[data-ui-theme='liquid-glass'] {
 		--lg-backdrop-modal: blur(11px) saturate(215%) url(#lg-refract-panel) brightness(1.07);
 	}
 
+	&[data-lg-refraction='on'][data-wallpaper-kind='video'] {
+		--lg-backdrop-pill: blur(4px) saturate(220%) brightness(1.08);
+		--lg-backdrop-popover: blur(6px) saturate(215%) brightness(1.06);
+		--lg-backdrop-modal: blur(11px) saturate(215%) brightness(1.07);
+	}
+
 	--lg-fallback-chrome-bg: linear-gradient(180deg, #1b2029 0%, #151921 100%);
 	--lg-fallback-sidebar-bg: linear-gradient(180deg, #182026 0%, #141a1e 100%);
 	--lg-fallback-content-bg: #11151d;
@@ -586,6 +592,12 @@ html[data-ui-theme='liquid-glass'] {
 			--lg-backdrop-pill: blur(4px) saturate(200%) url(#lg-refract-pill) brightness(1.03);
 			--lg-backdrop-popover: blur(6px) saturate(195%) url(#lg-refract-panel) brightness(1.03);
 			--lg-backdrop-modal: blur(11px) saturate(195%) url(#lg-refract-panel) brightness(1.02);
+		}
+
+		&[data-lg-refraction='on'][data-wallpaper-kind='video'] {
+			--lg-backdrop-pill: blur(4px) saturate(200%) brightness(1.03);
+			--lg-backdrop-popover: blur(6px) saturate(195%) brightness(1.03);
+			--lg-backdrop-modal: blur(11px) saturate(195%) brightness(1.02);
 		}
 
 		--lg-fallback-chrome-bg: linear-gradient(180deg, #f8fbff 0%, #edf3fa 100%);
@@ -1531,10 +1543,9 @@ html[data-ui-theme='liquid-glass'] {
 			transition: background-color 0.2s var(--lg-ease-fluid);
 		}
 
-		tbody > tr.version-row-link:hover:not(:has([data-no-row-click]:hover)),
-		tbody > tr.version-row-link:hover:not(:has([data-no-row-click]:hover)) + tr.table-row-below,
-		tbody > tr.version-row-link:has(+ tr.table-row-below:hover),
-		tbody > tr.version-row-link:has(+ tr.table-row-below:hover) + tr.table-row-below {
+		tbody > tr.version-row-link:hover,
+		tbody > tr.version-row-link:hover + tr.table-row-below,
+		tbody > tr.table-row-below:hover {
 			filter: none;
 			background: var(--lg-table-row-hover);
 		}
@@ -1779,55 +1790,60 @@ html[data-ui-theme='liquid-glass'] {
 		filter: none !important;
 	}
 
-	.smart-clickable:has(> .project-card-container) .project-card__icon.ease-brightness {
+	.smart-clickable > .project-card-container .project-card__icon.ease-brightness {
 		opacity: 1 !important;
 	}
 
-	.smart-clickable:has(> .project-card-container) {
-		> :first-child {
-			border-radius: 1rem;
-			will-change: auto;
+	.smart-clickable > a.rounded-xl.custom-focus-indicator,
+	.smart-clickable > button.rounded-xl.custom-focus-indicator {
+		border-radius: 1rem;
+		will-change: auto;
+		filter: none !important;
+
+		&:hover,
+		&:focus-visible {
 			filter: none !important;
 		}
+	}
 
-		> :first-child:hover,
-		> :first-child:focus-visible {
-			filter: none !important;
-		}
-
-		&:hover > .project-card-container > div.border-surface-4.bg-surface-3.rounded-2xl,
-		> :first-child:hover + .project-card-container > div.border-surface-4.bg-surface-3.rounded-2xl,
+	.smart-clickable:hover > .project-card-container > div.border-surface-4.bg-surface-3.rounded-2xl,
+	.smart-clickable
+		> :first-child:hover
+		+ .project-card-container
+		> div.border-surface-4.bg-surface-3.rounded-2xl,
+	.smart-clickable
 		> :first-child:focus-visible
-			+ .project-card-container
-			> div.border-surface-4.bg-surface-3.rounded-2xl,
-		> .project-card-container > div.border-surface-4.bg-surface-3.rounded-2xl:hover {
-			filter: none !important;
-			border-color: var(--lg-border-strong);
-			box-shadow: var(--lg-rim-shadow-card-hover);
-			transform: translateY(-2px);
+		+ .project-card-container
+		> div.border-surface-4.bg-surface-3.rounded-2xl,
+	.smart-clickable > .project-card-container > div.border-surface-4.bg-surface-3.rounded-2xl:hover {
+		filter: none !important;
+		border-color: var(--lg-border-strong);
+		box-shadow: var(--lg-rim-shadow-card-hover);
+		transform: translateY(-2px);
 
-			&::after {
-				opacity: 1;
-			}
-		}
-
-		&:hover
-			> .project-card-container
-			> div.border-surface-4.bg-surface-3.rounded-2xl[data-lg-hover='true']::after,
-		> .project-card-container
-			> div.border-surface-4.bg-surface-3.rounded-2xl[data-lg-hover='true']:hover::after {
-			background: var(--lg-card-rim-pointer-layer), var(--lg-card-edge-rim);
+		&::after {
 			opacity: 1;
 		}
+	}
 
-		&:has(> :first-child:active)
-			> .project-card-container
-			> div.border-surface-4.bg-surface-3.rounded-2xl {
-			transform: translateY(0);
-			scale: 0.99;
-			transition-duration: 80ms;
-			transition-timing-function: ease-out;
-		}
+	.smart-clickable:hover
+		> .project-card-container
+		> div.border-surface-4.bg-surface-3.rounded-2xl[data-lg-hover='true']::after,
+	.smart-clickable
+		> .project-card-container
+		> div.border-surface-4.bg-surface-3.rounded-2xl[data-lg-hover='true']:hover::after {
+		background: var(--lg-card-rim-pointer-layer), var(--lg-card-edge-rim);
+		opacity: 1;
+	}
+
+	.smart-clickable
+		> :first-child:active
+		+ .project-card-container
+		> div.border-surface-4.bg-surface-3.rounded-2xl {
+		transform: translateY(0);
+		scale: 0.99;
+		transition-duration: 80ms;
+		transition-timing-function: ease-out;
 	}
 
 	.project-card-container {
@@ -2158,37 +2174,53 @@ html[data-ui-theme='liquid-glass'] {
 		}
 	}
 
-	.app-viewport .smart-clickable:has(> .clickable-card.rounded-\[20px\]) {
-		> :first-child {
-			border-radius: 20px;
-			will-change: auto;
-			filter: none !important;
-		}
+	.app-viewport .smart-clickable > a.no-click-animation:not(.rounded-xl) {
+		border-radius: 20px;
+		will-change: auto;
+		filter: none !important;
+	}
 
-		&:hover > .clickable-card.rounded-\[20px\],
-		> :first-child:hover + .clickable-card.rounded-\[20px\],
-		> :first-child:focus-visible + .clickable-card.rounded-\[20px\] {
-			filter: none !important;
-			border-color: var(--lg-border-strong);
-			box-shadow: var(--lg-rim-shadow-card-hover);
-			transform: translateY(-2px);
+	.app-viewport
+		.smart-clickable:hover
+		> .smart-clickable__contents
+		> .clickable-card.rounded-\[20px\],
+	.app-viewport
+		.smart-clickable
+		> :first-child:hover
+		+ .smart-clickable__contents
+		> .clickable-card.rounded-\[20px\],
+	.app-viewport
+		.smart-clickable
+		> :first-child:focus-visible
+		+ .smart-clickable__contents
+		> .clickable-card.rounded-\[20px\] {
+		filter: none !important;
+		border-color: var(--lg-border-strong);
+		box-shadow: var(--lg-rim-shadow-card-hover);
+		transform: translateY(-2px);
 
-			&::after {
-				opacity: 1;
-			}
-		}
-
-		&:hover > .clickable-card.rounded-\[20px\][data-lg-hover='true']::after {
-			background: var(--lg-card-rim-pointer-layer), var(--lg-card-edge-rim);
+		&::after {
 			opacity: 1;
 		}
+	}
 
-		&:has(> :first-child:active) > .clickable-card.rounded-\[20px\] {
-			transform: translateY(0);
-			scale: 0.99;
-			transition-duration: 80ms;
-			transition-timing-function: ease-out;
-		}
+	.app-viewport
+		.smart-clickable:hover
+		> .smart-clickable__contents
+		> .clickable-card.rounded-\[20px\][data-lg-hover='true']::after {
+		background: var(--lg-card-rim-pointer-layer), var(--lg-card-edge-rim);
+		opacity: 1;
+	}
+
+	.app-viewport
+		.smart-clickable
+		> :first-child:active
+		+ .smart-clickable__contents
+		> .clickable-card.rounded-\[20px\] {
+		transform: translateY(0);
+		scale: 0.99;
+		transition-duration: 80ms;
+		transition-timing-function: ease-out;
 	}
 
 	.app-viewport .clickable-card.rounded-\[20px\] {
@@ -3502,8 +3534,10 @@ html[data-ui-theme='liquid-glass'] {
 	.disable-advanced-rendering,
 	&[data-advanced-rendering='false'],
 	&[data-advanced-rendering='false'][data-lg-refraction='on'],
+	&[data-advanced-rendering='false'][data-lg-refraction='on'][data-wallpaper-kind='video'],
 	&.light-mode[data-advanced-rendering='false'],
 	&.light-mode[data-advanced-rendering='false'][data-lg-refraction='on'],
+	&.light-mode[data-advanced-rendering='false'][data-lg-refraction='on'][data-wallpaper-kind='video'],
 	&.oled-mode[data-advanced-rendering='false'],
 	&.retro-mode[data-advanced-rendering='false'] {
 		@include lg-opaque-fallback-surfaces;
@@ -3513,9 +3547,11 @@ html[data-ui-theme='liquid-glass'] {
 		&,
 		&[data-has-wallpaper='true'],
 		&[data-lg-refraction='on'],
+		&[data-lg-refraction='on'][data-wallpaper-kind='video'],
 		&.light-mode,
 		&.light-mode[data-has-wallpaper='true'],
 		&.light-mode[data-lg-refraction='on'],
+		&.light-mode[data-lg-refraction='on'][data-wallpaper-kind='video'],
 		&.oled-mode,
 		&.oled-mode[data-has-wallpaper='true'],
 		&.retro-mode,
@@ -3530,6 +3566,7 @@ html[data-ui-theme='liquid-glass'] {
 		&,
 		&[data-has-wallpaper='true'],
 		&[data-lg-refraction='on'],
+		&[data-lg-refraction='on'][data-wallpaper-kind='video'],
 		&.oled-mode,
 		&.oled-mode[data-has-wallpaper='true'],
 		&.retro-mode,
@@ -3544,7 +3581,8 @@ html[data-ui-theme='liquid-glass'] {
 
 		&.light-mode,
 		&.light-mode[data-has-wallpaper='true'],
-		&.light-mode[data-lg-refraction='on'] {
+		&.light-mode[data-lg-refraction='on'],
+		&.light-mode[data-lg-refraction='on'][data-wallpaper-kind='video'] {
 			@include lg-opaque-fallback-surfaces;
 			--lg-wallpaper-scrim: var(--lg-fallback-content-bg);
 			--lg-wallpaper-content-cushion: var(--lg-fallback-content-bg);
@@ -3564,15 +3602,12 @@ html[data-ui-theme='liquid-glass'] {
 		.app-sidebar a.group:has(> article > img.aspect-video),
 		.app-sidebar .search-filter-option > button,
 		.app-sidebar [role='radiogroup'] > button[role='radio'],
-		.app-viewport
-			div:has(> .page-number-container)
-			.page-number-container
-			button.grid.place-content-center,
+		.app-viewport .page-number-container button.grid.place-content-center,
 		.app-viewport a[href='https://modrinth.com/hosting'].flex.items-center.gap-1,
 		nav.rounded-full.bg-bg-raised > .pointer-events-none.absolute.rounded-full.navtabs-transition,
 		nav.rounded-full.bg-bg-raised > a.button-animation,
 		nav.rounded-full.bg-bg-raised > div.button-animation,
-		.app-viewport div.overflow-hidden.rounded-2xl.border-surface-4:has(> div > table) tbody > tr,
+		.app-viewport table tbody > tr,
 		.app-viewport li[data-file-path],
 		[data-content-card-item],
 		.app-viewport [class*='--_bg-color,var(--color-button-bg)']:not([class*='bg-highlight-']),
@@ -3617,12 +3652,13 @@ html[data-ui-theme='liquid-glass'] {
 
 		.slider-thumb,
 		.app-viewport a[href='https://modrinth.com/hosting'].flex.items-center.gap-1 > svg,
-		.smart-clickable:has(> .project-card-container):hover
+		.smart-clickable:hover
 			> .project-card-container
 			> div.border-surface-4.bg-surface-3.rounded-2xl,
 		.project-card-container > div.border-surface-4.bg-surface-3.rounded-2xl,
 		.app-viewport
-			.smart-clickable:has(> .clickable-card.rounded-\[20px\]):hover
+			.smart-clickable:hover
+			> .smart-clickable__contents
 			> .clickable-card.rounded-\[20px\],
 		.app-viewport .clickable-card.rounded-\[20px\],
 		.skin-button,

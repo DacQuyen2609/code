@@ -30,6 +30,7 @@ const CLICK_IMPULSE_SCALE_Y = 0.025
 const DAMAGE_FLASH_DURATION_SECONDS = 0.2
 const DAMAGE_FLASH_REPEAT_DELAY_SECONDS = 0.5
 const DAMAGE_FLASH_MAX_INTENSITY = 0.7
+const MAX_ANIMATION_DELTA_SECONDS = 0.1
 
 type MaybeReadonlyRef<T> = Ref<T> | ComputedRef<T>
 
@@ -43,6 +44,7 @@ export function useSkinPreviewAnimation(
 	const randomAnimationTimer = ref<number | null>(null)
 	const lastRandomAnimation = ref<string>('')
 	const animationFinishedListeners: AnimationFinishedListener[] = []
+	const animationRevision = ref(0)
 
 	const clickImpulseEnergy = ref(0)
 	const clickImpulsePhase = ref(0)
@@ -54,10 +56,60 @@ export function useSkinPreviewAnimation(
 
 	let damageFlashRemainingSeconds = 0
 	let damageFlashCooldownSeconds = 0
+	let fadeTransitionRemainingSeconds = 0
+	let isPaused = false
 
 	const baseAnimation = computed(() => animationConfig.value?.baseAnimation ?? '')
 	const randomAnimations = computed(() => animationConfig.value?.randomAnimations ?? [])
 	const transitionDuration = computed(() => animationConfig.value?.transitionDuration || 0.3)
+
+	function resetClickImpulse() {
+		clickImpulseOffsetX.value = 0
+		clickImpulseRotationZ.value = 0
+		clickImpulseScaleX.value = 1
+		clickImpulseScaleY.value = 1
+	}
+
+	function hasRunningAnimation() {
+		return (
+			Boolean(mixer.value && Object.values(actions.value).some((action) => action.isRunning())) ||
+			clickImpulseEnergy.value > 0 ||
+			damageFlashRemainingSeconds > 0 ||
+			damageFlashIntensity.value > 0
+		)
+	}
+
+	function isPassiveBaseIdleOnly() {
+		return (
+			clickImpulseEnergy.value <= 0 &&
+			damageFlashRemainingSeconds <= 0 &&
+			damageFlashIntensity.value <= 0 &&
+			fadeTransitionRemainingSeconds <= 0 &&
+			currentAnimation.value === baseAnimation.value
+		)
+	}
+
+	function restartClockIfIdle() {
+		if (!isPaused && !hasRunningAnimation()) {
+			clock.start()
+		}
+	}
+
+	function pauseAnimations() {
+		if (isPaused) return
+		isPaused = true
+		clock.stop()
+		clearRandomAnimationTimer()
+	}
+
+	function resumeAnimations() {
+		if (!isPaused) return
+		isPaused = false
+		clock.start()
+		if (baseAnimation.value && currentAnimation.value === baseAnimation.value) {
+			setupRandomAnimationLoop()
+		}
+	}
 
 	function initializeAnimations(loadedScene: THREE.Object3D, clips: THREE.AnimationClip[]) {
 		if (!clips || clips.length === 0) {
@@ -66,8 +118,13 @@ export function useSkinPreviewAnimation(
 		}
 
 		mixer.value = new THREE.AnimationMixer(loadedScene)
-		clock.start()
+		if (isPaused) {
+			clock.stop()
+		} else {
+			clock.start()
+		}
 		actions.value = {}
+		fadeTransitionRemainingSeconds = 0
 
 		clips.forEach((clip) => {
 			if (clip.name === INTERACT_ANIMATION_NAME) {
@@ -94,6 +151,8 @@ export function useSkinPreviewAnimation(
 				playAnimation(firstAnimationName, true)
 			}
 		}
+
+		animationRevision.value++
 	}
 
 	function playAnimation(name: string, immediate = false) {
@@ -109,6 +168,8 @@ export function useSkinPreviewAnimation(
 			return false
 		}
 
+		restartClockIfIdle()
+
 		Object.entries(actions.value).forEach(([actionName, actionInstance]) => {
 			if (actionName !== name && actionInstance.isRunning()) {
 				actionInstance.fadeOut(transitionDuration.value)
@@ -119,7 +180,9 @@ export function useSkinPreviewAnimation(
 
 		if (name === baseAnimation.value) {
 			action.setLoop(THREE.LoopRepeat, Infinity)
+			fadeTransitionRemainingSeconds = immediate ? 0 : transitionDuration.value
 		} else {
+			fadeTransitionRemainingSeconds = 0
 			action.setLoop(THREE.LoopOnce, 1)
 			action.clampWhenFinished = true
 
@@ -134,6 +197,8 @@ export function useSkinPreviewAnimation(
 							baseAction.fadeIn(transitionDuration.value)
 							baseAction.play()
 							currentAnimation.value = baseAnimation.value
+							fadeTransitionRemainingSeconds = transitionDuration.value
+							animationRevision.value++
 						}
 					}
 				}
@@ -154,18 +219,26 @@ export function useSkinPreviewAnimation(
 		}
 
 		currentAnimation.value = name
+		animationRevision.value++
 		return true
 	}
 
 	function setupRandomAnimationLoop() {
+		if (isPaused) return
+
 		const interval = animationConfig.value?.randomAnimationInterval || 10000
 
 		function scheduleNextAnimation() {
+			if (isPaused) return
+
 			if (randomAnimationTimer.value) {
 				clearTimeout(randomAnimationTimer.value)
 			}
 
 			randomAnimationTimer.value = window.setTimeout(() => {
+				randomAnimationTimer.value = null
+				if (isPaused) return
+
 				if (randomAnimations.value.length > 0 && currentAnimation.value === baseAnimation.value) {
 					const availableAnimations = randomAnimations.value.filter(
 						(anim) => anim !== lastRandomAnimation.value,
@@ -202,6 +275,9 @@ export function useSkinPreviewAnimation(
 			return
 		}
 
+		restartClockIfIdle()
+		fadeTransitionRemainingSeconds = 0
+
 		const baseAction = baseAnimation.value ? actions.value[baseAnimation.value] : undefined
 		if (baseAction?.isRunning()) {
 			baseAction.fadeOut(transitionDuration.value)
@@ -215,6 +291,7 @@ export function useSkinPreviewAnimation(
 		action.play()
 
 		currentAnimation.value = name
+		animationRevision.value++
 
 		const onFinished: AnimationFinishedListener = (event) => {
 			if (event.action === action) {
@@ -228,6 +305,8 @@ export function useSkinPreviewAnimation(
 						nextBaseAction.fadeIn(transitionDuration.value)
 						nextBaseAction.play()
 						currentAnimation.value = baseAnimation.value
+						fadeTransitionRemainingSeconds = transitionDuration.value
+						animationRevision.value++
 
 						setupRandomAnimationLoop()
 					}
@@ -250,6 +329,7 @@ export function useSkinPreviewAnimation(
 	}
 
 	function addClickImpulse() {
+		restartClockIfIdle()
 		clickImpulseEnergy.value = Math.min(
 			CLICK_IMPULSE_MAX_ENERGY,
 			clickImpulseEnergy.value + CLICK_IMPULSE_ENERGY_PER_CLICK,
@@ -258,6 +338,8 @@ export function useSkinPreviewAnimation(
 		if (clickImpulseEnergy.value >= CLICK_IMPULSE_MAX_ENERGY && damageFlashCooldownSeconds <= 0) {
 			triggerDamageFlash()
 		}
+
+		animationRevision.value++
 	}
 
 	function updateClickImpulse(delta: number) {
@@ -265,10 +347,7 @@ export function useSkinPreviewAnimation(
 		clickImpulseEnergy.value = energy
 
 		if (energy <= 0) {
-			clickImpulseOffsetX.value = 0
-			clickImpulseRotationZ.value = 0
-			clickImpulseScaleX.value = 1
-			clickImpulseScaleY.value = 1
+			resetClickImpulse()
 			return
 		}
 
@@ -286,9 +365,11 @@ export function useSkinPreviewAnimation(
 	}
 
 	function triggerDamageFlash() {
+		restartClockIfIdle()
 		damageFlashRemainingSeconds = DAMAGE_FLASH_DURATION_SECONDS
 		damageFlashCooldownSeconds = DAMAGE_FLASH_DURATION_SECONDS + DAMAGE_FLASH_REPEAT_DELAY_SECONDS
 		damageFlashIntensity.value = DAMAGE_FLASH_MAX_INTENSITY
+		animationRevision.value++
 	}
 
 	function updateDamageFlash(delta: number) {
@@ -309,6 +390,8 @@ export function useSkinPreviewAnimation(
 			mixer.value.stopAllAction()
 		}
 		currentAnimation.value = ''
+		fadeTransitionRemainingSeconds = 0
+		animationRevision.value++
 	}
 
 	function getAvailableAnimations(): string[] {
@@ -363,9 +446,14 @@ export function useSkinPreviewAnimation(
 		actions.value = {}
 		currentAnimation.value = ''
 		lastRandomAnimation.value = ''
+		fadeTransitionRemainingSeconds = 0
+		clickImpulseEnergy.value = 0
+		clickImpulsePhase.value = 0
+		resetClickImpulse()
 		damageFlashRemainingSeconds = 0
 		damageFlashCooldownSeconds = 0
 		damageFlashIntensity.value = 0
+		animationRevision.value++
 	}
 
 	watch(
@@ -382,7 +470,11 @@ export function useSkinPreviewAnimation(
 	)
 
 	function updateAnimations() {
-		const delta = clock.getDelta()
+		const delta = Math.min(clock.getDelta(), MAX_ANIMATION_DELTA_SECONDS)
+
+		if (fadeTransitionRemainingSeconds > 0) {
+			fadeTransitionRemainingSeconds = Math.max(0, fadeTransitionRemainingSeconds - delta)
+		}
 
 		if (mixer.value) {
 			mixer.value.update(delta)
@@ -393,6 +485,7 @@ export function useSkinPreviewAnimation(
 	}
 
 	return {
+		animationRevision,
 		clickImpulseOffsetX,
 		clickImpulseRotationZ,
 		clickImpulseScaleX,
@@ -401,9 +494,13 @@ export function useSkinPreviewAnimation(
 		currentAnimation,
 		damageFlashIntensity,
 		getAvailableAnimations,
+		hasRunningAnimation,
 		initializeAnimations,
+		isPassiveBaseIdleOnly,
+		pauseAnimations,
 		playAnimation,
 		playClickInteraction,
+		resumeAnimations,
 		stopAnimations,
 		updateAnimations,
 	}

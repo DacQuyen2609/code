@@ -50,6 +50,7 @@
 			@pointerdown="onPointerDown"
 			@pointermove="onPointerMove"
 			@pointerup="onPointerUp"
+			@pointercancel="onPointerUp"
 			@pointerleave="onPointerUp"
 		/>
 
@@ -204,6 +205,7 @@ function observeSubtitleElement() {
 }
 
 const {
+	animationRevision,
 	cleanupAnimationState,
 	clickImpulseOffsetX,
 	clickImpulseRotationZ,
@@ -212,15 +214,20 @@ const {
 	currentAnimation,
 	damageFlashIntensity,
 	getAvailableAnimations,
+	hasRunningAnimation,
 	initializeAnimations,
+	isPassiveBaseIdleOnly,
+	pauseAnimations,
 	playAnimation,
 	playClickInteraction,
+	resumeAnimations,
 	stopAnimations,
 	updateAnimations,
 } = useSkinPreviewAnimation(toRef(props, 'animationConfig'))
 
 const {
 	ignoreControlClick,
+	isDragging,
 	modelRotation,
 	onCanvasClick,
 	onPointerDown,
@@ -353,6 +360,21 @@ useSkinPreviewRenderer({
 	spotlightPosition,
 	spotlightScale,
 	onBeforeRender: updateAnimations,
+	isInteractive: isDragging,
+	hasActiveAnimation: hasRunningAnimation,
+	isPassiveIdleOnly: isPassiveBaseIdleOnly,
+	onPause: pauseAnimations,
+	onResume: resumeAnimations,
+	invalidate: computed(() => [
+		isModelLoaded.value,
+		isTextureLoaded.value,
+		hasEarsFeatures.value,
+		props.capeSrc,
+		props.earsEnabled,
+		damageFlashIntensity.value,
+		currentAnimation.value,
+		animationRevision.value,
+	]),
 })
 
 defineExpose({

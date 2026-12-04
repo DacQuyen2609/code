@@ -9,8 +9,7 @@ import {
 	useVIntl,
 } from '@modrinth/ui'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
-import dayjs from 'dayjs'
-import { computed, inject, ref, watch } from 'vue'
+import { computed, inject, onActivated, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 
 import LibrarySection from '@/components/ui/library/index.vue'
@@ -59,12 +58,19 @@ const messages = defineMessages({
 	},
 })
 
-useRootBreadcrumb({
+const breadcrumb = useRootBreadcrumb({
 	slot: 'root',
 	id: 'home',
 	label: formatMessage(messages.home),
 	to: '/',
 	visual: { type: 'icon', component: PlayIcon },
+})
+
+onActivated(() => {
+	breadcrumb.reset()
+	requestAnimationFrame(() => {
+		document.querySelector('.app-viewport')?.scrollTo(0, libraryScrollTop.value)
+	})
 })
 
 watch(
@@ -90,10 +96,20 @@ if (hasCreatedInstance.value) {
 	)
 }
 
+function parseInstanceTimestamp(value: Date | string | null | undefined): number {
+	if (!value) return 0
+	return value instanceof Date ? value.getTime() || 0 : Date.parse(value) || 0
+}
+
 const recentInstances = computed(() =>
 	instances.value
 		.filter((instance) => !instance.launch_blocked && !hiddenInstanceIds.value.has(instance.id))
-		.sort((a, b) => dayjs(b.last_played ?? b.created).diff(dayjs(a.last_played ?? a.created))),
+		.map((instance) => ({
+			instance,
+			ts: parseInstanceTimestamp(instance.last_played ?? instance.created),
+		}))
+		.sort((a, b) => b.ts - a.ts)
+		.map(({ instance }) => instance),
 )
 
 function openPageContextMenu(event: MouseEvent) {

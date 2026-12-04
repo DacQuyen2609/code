@@ -45,7 +45,7 @@ import { save } from '@tauri-apps/plugin-dialog'
 import { readFile } from '@tauri-apps/plugin-fs'
 import { useElementSize, useStorage, useWindowSize } from '@vueuse/core'
 import dayjs from 'dayjs'
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { useAppEvent } from '@/composables/use-app-event'
@@ -197,6 +197,7 @@ const route = useRoute()
 const router = useRouter()
 const { formatMessage } = useVIntl()
 const { addNotification, handleError } = injectNotificationManager()
+const isPageActive = ref(true)
 const debugLayout = useDebugLogger('Screenshots:Layout')
 let screenshotsScrollLogFrame: number | undefined
 const {
@@ -757,12 +758,13 @@ watch(groupBy, async (currentGroupBy, previousGroupBy) => {
 let handledFocus: string | undefined
 
 watch(
-	[() => route.query.focus, screenshots],
-	([focus]) => {
+	[() => route.query.focus, screenshots, isPageActive],
+	([focus, , active]) => {
 		if (typeof focus !== 'string') {
 			handledFocus = undefined
 			return
 		}
+		if (!active) return
 		if (handledFocus === focus) return
 		if (!screenshots.value.some((screenshot) => screenshot.id === focus)) return
 		handledFocus = focus
@@ -1142,9 +1144,11 @@ function editScreenshot(screenshot: InstanceScreenshot) {
 let revealTimeout: ReturnType<typeof setTimeout> | undefined
 
 async function revealScreenshot(id: string) {
+	if (!isPageActive.value) return
 	if (revealTimeout) clearTimeout(revealTimeout)
 	revealedScreenshotId.value = id
 	await nextTick()
+	if (!isPageActive.value) return
 
 	const group = groupedScreenshots.value.find((candidate) =>
 		candidate.screenshots.some((screenshot) => screenshot.id === id),
@@ -1153,6 +1157,7 @@ async function revealScreenshot(id: string) {
 
 	await nextTick()
 	await waitForScreenshotViewport()
+	if (!isPageActive.value) return
 	highlightedScreenshotId.value = id
 
 	const layout = screenshotGroupLayouts.value.find((candidate) => candidate.group.id === group?.id)
@@ -1172,6 +1177,7 @@ async function revealScreenshot(id: string) {
 	}
 
 	const card = await waitForScreenshotCard(id)
+	if (!isPageActive.value) return
 	card?.focus({ preventScroll: true })
 	revealTimeout = setTimeout(() => {
 		if (highlightedScreenshotId.value === id) highlightedScreenshotId.value = undefined
@@ -1182,6 +1188,7 @@ async function revealScreenshot(id: string) {
 
 async function waitForScreenshotViewport() {
 	for (let frame = 0; frame < 10; frame++) {
+		if (!isPageActive.value) return
 		if (screenshotListContainer.value && screenshotScrollContainer.value) return
 		await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 	}
@@ -1190,6 +1197,7 @@ async function waitForScreenshotViewport() {
 async function waitForScreenshotCard(id: string) {
 	const selector = `[data-screenshot-id="${CSS.escape(id)}"]`
 	for (let frame = 0; frame < 60; frame++) {
+		if (!isPageActive.value) return undefined
 		const card = screenshotListContainer.value?.querySelector<HTMLElement>(selector)
 		if (card) return card
 		await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
@@ -1393,6 +1401,22 @@ watch(activeDropGroupId, (groupId) => {
 			setGroupCollapsed(groupId, false)
 		}
 	}, GROUP_HOVER_OPEN_DELAY)
+})
+
+onActivated(() => {
+	isPageActive.value = true
+})
+
+onDeactivated(() => {
+	isPageActive.value = false
+	clearSelection()
+	clearGroupHoverOpenTimeout()
+	if (revealTimeout) {
+		clearTimeout(revealTimeout)
+		revealTimeout = undefined
+	}
+	highlightedScreenshotId.value = undefined
+	revealedScreenshotId.value = undefined
 })
 
 onBeforeUnmount(() => {
@@ -1650,7 +1674,7 @@ onBeforeUnmount(() => {
 	</div>
 
 	<FloatingActionBar
-		:shown="selectionActive"
+		:shown="isPageActive && selectionActive"
 		:aria-label="formatMessage(messages.selectionAriaLabel)"
 		hide-when-modal-open
 	>

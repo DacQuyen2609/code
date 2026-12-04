@@ -141,23 +141,29 @@ function createLibraryState(instances: Ref<GameInstance[]>) {
 			}
 		},
 	})
-	libraryDebug('initial stored filters', {
-		stored: localStorage.getItem('Instances-grid-filters'),
-		filters: JSON.parse(JSON.stringify(filters.value)),
-		route: route.fullPath,
-	})
-	watch(
-		filters,
-		(value, previous) => {
-			libraryDebug('filters changed', {
-				from: JSON.parse(JSON.stringify(previous ?? null)),
-				to: JSON.parse(JSON.stringify(value)),
-				route: route.fullPath,
-				stack: new Error().stack,
-			})
-		},
-		{ deep: true },
-	)
+	const isLibraryDebugEnabled =
+		import.meta.env.DEV &&
+		typeof localStorage !== 'undefined' &&
+		localStorage.getItem('modrinth:debug:library') === 'true'
+	if (isLibraryDebugEnabled) {
+		libraryDebug('initial stored filters', {
+			stored: localStorage.getItem('Instances-grid-filters'),
+			filters: JSON.parse(JSON.stringify(filters.value)),
+			route: route.fullPath,
+		})
+		watch(
+			filters,
+			(value, previous) => {
+				libraryDebug('filters changed', {
+					from: JSON.parse(JSON.stringify(previous ?? null)),
+					to: JSON.parse(JSON.stringify(value)),
+					route: route.fullPath,
+					stack: new Error().stack,
+				})
+			},
+			{ deep: true },
+		)
+	}
 	watch(
 		() => route.query.filter,
 		(filter) => {

@@ -5,6 +5,21 @@
  */
 import { invoke } from '@tauri-apps/api/core'
 
+const minecraftAuthChangeListeners = new Set()
+
+export function onMinecraftAuthChanged(listener) {
+	minecraftAuthChangeListeners.add(listener)
+	return () => {
+		minecraftAuthChangeListeners.delete(listener)
+	}
+}
+
+function notifyMinecraftAuthChanged() {
+	for (const listener of [...minecraftAuthChangeListeners]) {
+		listener()
+	}
+}
+
 // Example function:
 // User goes to auth_url to complete flow, and when completed, authenticate_await_completion() returns the credentials
 // export async function authenticate() {
@@ -30,7 +45,9 @@ export async function check_reachable() {
  * @property {string} user_code - The code to enter on the verification_uri page.
  */
 export async function login() {
-	return await invoke('plugin:auth|login')
+	const result = await invoke('plugin:auth|login')
+	notifyMinecraftAuthChanged()
+	return result
 }
 
 /**
@@ -46,7 +63,9 @@ export async function get_default_user() {
  * @param {UUID} user
  */
 export async function set_default_user(user) {
-	return await invoke('plugin:auth|set_default_user', { user })
+	const result = await invoke('plugin:auth|set_default_user', { user })
+	notifyMinecraftAuthChanged()
+	return result
 }
 
 /**
@@ -54,7 +73,9 @@ export async function set_default_user(user) {
  * @param {UUID} user
  */
 export async function remove_user(user) {
-	return await invoke('plugin:auth|remove_user', { user })
+	const result = await invoke('plugin:auth|remove_user', { user })
+	notifyMinecraftAuthChanged()
+	return result
 }
 
 /**

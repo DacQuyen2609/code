@@ -292,8 +292,6 @@ import {
 } from '@modrinth/ui'
 import { useQueryClient } from '@tanstack/vue-query'
 import { openUrl } from '@tauri-apps/plugin-opener'
-import dayjs from 'dayjs'
-import relativeTime from 'dayjs/plugin/relativeTime'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -319,14 +317,12 @@ import {
 } from '@/helpers/instance'
 import { get_loader_versions as getLoaderManifest } from '@/helpers/metadata'
 import { get_by_instance_id } from '@/helpers/process'
-import { get_categories, get_game_versions, get_loaders } from '@/helpers/tags'
 import { getServerAddress } from '@/helpers/worlds'
 import { useServerInstallContent } from '@/platform/adapters/browse/server-install-content'
+import { getCachedBrowseTags, preloadBrowseTags } from '@/platform/adapters/browse/tags-cache'
 import { injectContentInstall } from '@/providers/content-install'
 import { injectServerInstall } from '@/providers/server-install'
 import { provideBreadcrumbParent, useBreadcrumb } from '@/shared/breadcrumbs'
-
-dayjs.extend(relativeTime)
 
 const { handleError } = injectNotificationManager()
 const { install: installVersion } = injectContentInstall()
@@ -437,9 +433,12 @@ const projectBreadcrumb = useBreadcrumb({
 })
 provideBreadcrumbParent(projectBreadcrumb)
 
+const initialBrowseTags = getCachedBrowseTags()
 const versions = shallowRef([])
 const members = shallowRef([])
-const categories = shallowRef([])
+const allLoaders = shallowRef(initialBrowseTags.loaders)
+const allGameVersions = shallowRef(initialBrowseTags.gameVersions)
+const categories = shallowRef(initialBrowseTags.categories)
 const organization = shallowRef(null)
 const instance = ref(null)
 const instanceProjects = ref(null)
@@ -463,7 +462,6 @@ const serverInstallContent = useServerInstallContent({
 })
 
 serverInstallContent.watchServerContextChanges()
-await serverInstallContent.initServerContext()
 
 const instanceFilters = computed(() => {
 	if (!instance.value) {
@@ -707,11 +705,6 @@ function goToVersions() {
 	router.push(versionsHref.value)
 }
 
-const [allLoaders, allGameVersions] = await Promise.all([
-	get_loaders().catch(handleError).then(ref),
-	get_game_versions().catch(handleError).then(ref),
-])
-
 async function handleClickPlay() {
 	if (!isServerProject.value) return
 	await playServerProject(data.value.id).catch(handleError)
@@ -755,39 +748,70 @@ function reportProject() {
 	void openUrl(`https://modrinth.com/report?item=project&itemID=${data.value.id}`)
 }
 
-async function fetchProjectData() {
+async function fetchProjectData({ includeInitialContext = false } = {}) {
 	const requestedId = String(route.params.id ?? '')
 	projectBreadcrumbLabel.value = getProjectBreadcrumbLabel(requestedId)
-	const [project, projectV3Result] = await Promise.all([
-		get_project(requestedId, 'must_revalidate').catch(handleError),
-		get_project_v3(requestedId, 'must_revalidate').catch(handleError),
-	])
+	const [project, projectV3Result, browseTags, , loadedInstance, loadedInstanceProjects] =
+		await Promise.all([
+			get_project(requestedId, 'must_revalidate').catch(handleError),
+			get_project_v3(requestedId, 'must_revalidate').catch(handleError),
+			preloadBrowseTags(handleError).catch(handleError),
+			includeInitialContext
+				? serverInstallContent.initServerContext().catch(handleError)
+				: Promise.resolve(),
+			route.query.i ? getInstance(route.query.i).catch(handleError) : Promise.resolve(null),
+			route.query.i ? getInstanceProjects(route.query.i).catch(handleError) : Promise.resolve(null),
+		])
 	if (String(route.params.id ?? '') !== requestedId) {
 		return
 	}
 
-	projectV3.value = projectV3Result
+	allLoaders.value = browseTags?.loaders ?? []
+	allGameVersions.value = browseTags?.gameVersions ?? []
+	categories.value = browseTags?.categories ?? []
+	instance.value = loadedInstance ?? null
+	instanceProjects.value = loadedInstanceProjects ?? null
+	projectV3.value = projectV3Result ?? null
+	isServerProject.value = projectV3.value?.minecraft_server != null
+	serverStatusOnline.value = !!projectV3.value?.minecraft_java_server?.ping?.data
 
 	if (!project) {
+		data.value = null
+		versions.value = []
+		members.value = []
+		organization.value = null
+		installed.value = false
+		installedVersion.value = null
 		handleError('Error loading project')
 		return
 	}
 
 	data.value = project
 	projectBreadcrumbLabel.value = project.title
-	;[versions.value, members.value, categories.value, instance.value, instanceProjects.value] =
-		await Promise.all([
-			get_version_many(project.versions, 'must_revalidate').catch(handleError),
-			get_team(project.team).catch(handleError),
-			get_categories().catch(handleError),
-			route.query.i ? getInstance(route.query.i).catch(handleError) : Promise.resolve(),
-			route.query.i ? getInstanceProjects(route.query.i).catch(handleError) : Promise.resolve(),
-		])
+
+	const [loadedVersions, loadedMembers, loadedOrganization] = await Promise.all([
+		get_version_many(project.versions, 'must_revalidate').catch(handleError),
+		get_team(project.team).catch(handleError),
+		project.organization
+			? get_organization(project.organization).catch(handleError)
+			: Promise.resolve(null),
+	])
 	if (String(route.params.id ?? '') !== requestedId) {
 		return
 	}
 
-	for (const member of members.value ?? []) {
+	const versionsList = Array.isArray(loadedVersions) ? loadedVersions : []
+	versions.value = versionsList
+		.map((version) => ({
+			version,
+			ts: Date.parse(version.date_published) || 0,
+		}))
+		.sort((a, b) => b.ts - a.ts)
+		.map(({ version }) => version)
+
+	members.value = Array.isArray(loadedMembers) ? loadedMembers : []
+	for (const member of members.value) {
+		if (!member?.user) continue
 		for (const identifier of [member.user.id, member.user.username]) {
 			if (identifier) {
 				queryClient.setQueryData(['users', 'summary', identifier], member.user)
@@ -795,27 +819,15 @@ async function fetchProjectData() {
 		}
 	}
 
-	versions.value = versions.value.sort((a, b) => dayjs(b.date_published) - dayjs(a.date_published))
-
 	const installedFile = instanceProjects.value
 		? Object.values(instanceProjects.value).find(
 				(x) => x.metadata && x.metadata.project_id === data.value.id,
 			)
 		: undefined
 	installed.value = !!installedFile
-	installedVersion.value = installedFile?.metadata.version_id ?? null
+	installedVersion.value = installedFile?.metadata?.version_id ?? null
 
-	if (project.organization) {
-		organization.value = await get_organization(project.organization).catch(handleError)
-	} else {
-		organization.value = null
-	}
-	if (String(route.params.id ?? '') !== requestedId) {
-		return
-	}
-
-	isServerProject.value = projectV3.value?.minecraft_server != null
-	serverStatusOnline.value = !!projectV3.value?.minecraft_java_server?.ping?.data
+	organization.value = loadedOrganization ?? null
 
 	fetchDeferredServerData(project)
 }
@@ -886,7 +898,7 @@ function fetchDeferredServerData(project) {
 	updateServerPlayState()
 }
 
-await fetchProjectData()
+await fetchProjectData({ includeInitialContext: true })
 
 useAppEvent('process', (e) => {
 	if (

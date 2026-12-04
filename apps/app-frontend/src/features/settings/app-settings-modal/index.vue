@@ -235,16 +235,21 @@ provideAppSettingsModal({
 	registerUnsavedChangesController,
 })
 
+const hasOpened = ref(false)
+
 function show() {
+	hasOpened.value = true
 	modal.value?.show()
 }
 
 function showProfile(): void {
+	hasOpened.value = true
 	const profileTabIndex = availableTabs.value.findIndex((tab) => tab.content === ProfileSettings)
 	modal.value?.show(undefined, profileTabIndex >= 0 ? profileTabIndex : undefined)
 }
 
 function showFeatureFlags(): void {
+	hasOpened.value = true
 	const featureFlagsTabIndex = availableTabs.value.findIndex(
 		(tab) => tab.content === FeatureFlagSettings,
 	)
@@ -252,6 +257,7 @@ function showFeatureFlags(): void {
 }
 
 function showSyncedOptions(): void {
+	hasOpened.value = true
 	const syncedOptionsTabIndex = availableTabs.value.findIndex(
 		(tab) => tab.content === SyncingSettings,
 	)
@@ -259,6 +265,7 @@ function showSyncedOptions(): void {
 }
 
 function showInstanceDefaults(tab: InstanceDefaultsTab): void {
+	hasOpened.value = true
 	const content = {
 		java: JavaAndMemorySettings,
 		window: WindowSettings,
@@ -275,6 +282,7 @@ const { progress, version: downloadingVersion } = injectAppUpdateDownloadProgres
 const { data: appInfo } = useQuery({
 	queryKey: ['app-info'],
 	networkMode: 'always',
+	enabled: hasOpened,
 	queryFn: async () => ({
 		version: await getVersion(),
 		osPlatform: getOsPlatform(),

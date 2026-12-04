@@ -12,11 +12,17 @@ import {
 const maps = ref<LiquidGlassDisplacementMaps | null>(null)
 let cleanupMediaListeners: (() => void) | undefined
 
-const filterSpecs = computed(() => {
+interface FilterSpec {
+	id: string
+	href: string
+	scale: number
+}
+
+const filterSpecs = computed<FilterSpec[]>(() => {
 	if (!maps.value) return []
 	return [
-		{ id: 'lg-refract-pill', href: maps.value.pill, scaleR: 18, scaleG: 14, scaleB: 10 },
-		{ id: 'lg-refract-panel', href: maps.value.panel, scaleR: 20, scaleG: 16, scaleB: 12 },
+		{ id: 'lg-refract-pill', href: maps.value.pill, scale: 14 },
+		{ id: 'lg-refract-panel', href: maps.value.panel, scale: 16 },
 	]
 })
 
@@ -90,47 +96,10 @@ onScopeDispose(() => {
 				<feDisplacementMap
 					in="SourceGraphic"
 					in2="dispMap"
-					:scale="spec.scaleR"
+					:scale="spec.scale"
 					xChannelSelector="R"
 					yChannelSelector="G"
-					result="dispR"
 				/>
-				<feColorMatrix
-					in="dispR"
-					type="matrix"
-					values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0"
-					result="rOnly"
-				/>
-				<feDisplacementMap
-					in="SourceGraphic"
-					in2="dispMap"
-					:scale="spec.scaleG"
-					xChannelSelector="R"
-					yChannelSelector="G"
-					result="dispG"
-				/>
-				<feColorMatrix
-					in="dispG"
-					type="matrix"
-					values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0"
-					result="gOnly"
-				/>
-				<feDisplacementMap
-					in="SourceGraphic"
-					in2="dispMap"
-					:scale="spec.scaleB"
-					xChannelSelector="R"
-					yChannelSelector="G"
-					result="dispB"
-				/>
-				<feColorMatrix
-					in="dispB"
-					type="matrix"
-					values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0"
-					result="bOnly"
-				/>
-				<feBlend in="rOnly" in2="gOnly" mode="screen" result="rg" />
-				<feBlend in="rg" in2="bOnly" mode="screen" />
 			</filter>
 		</defs>
 	</svg>

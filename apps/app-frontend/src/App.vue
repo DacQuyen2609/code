@@ -2285,7 +2285,15 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 			<RouterView v-else v-slot="{ Component }">
 				<template v-if="Component">
 					<Suspense @pending="onSuspensePending" @resolve="onSuspenseResolve">
-						<KeepAlive include="BrowsePage">
+						<KeepAlive
+							:include="[
+								'BrowsePage',
+								'LibraryPage',
+								'SkinsPage',
+								'ScreenshotsPage',
+								'HostingServersPage',
+							]"
+						>
 							<component :is="Component"></component>
 						</KeepAlive>
 					</Suspense>
@@ -2303,7 +2311,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 			@login-modrinth="signIn"
 		/>
 	</div>
-	<I18nDebugPanel />
+	<I18nDebugPanel v-if="appSettings.featureFlags.i18n_debug" />
 	<NotificationPanel :has-sidebar="sidebarVisible" />
 	<PopupNotificationPanel :has-sidebar="sidebarVisible" />
 	<ErrorModal ref="errorModal" />

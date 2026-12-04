@@ -52,6 +52,7 @@ export function useSkinPreviewControls({
 
 	return {
 		ignoreControlClick,
+		isDragging,
 		modelRotation,
 		onCanvasClick,
 		onPointerDown,

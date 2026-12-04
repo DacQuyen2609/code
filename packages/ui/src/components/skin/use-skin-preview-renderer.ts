@@ -1,5 +1,13 @@
 import * as THREE from 'three'
-import { type ComputedRef, onMounted, onUnmounted, type Ref } from 'vue'
+import {
+	type ComputedRef,
+	onActivated,
+	onDeactivated,
+	onMounted,
+	onUnmounted,
+	type Ref,
+	watch,
+} from 'vue'
 
 import type { SkinPreviewTuple } from '#ui/composables/skin-rendering'
 
@@ -7,6 +15,8 @@ import { createRadialSpotlightShader } from './skin-preview-shader'
 
 const MIN_PIXEL_RATIO = 1
 const MAX_PIXEL_RATIO = 1.5
+// Slightly below 33.33ms so 60Hz/120Hz vsync jitter stays at ~30fps without skipping to 20fps
+const PASSIVE_IDLE_INTERVAL_MS = 30
 
 type MaybeReadonlyRef<T> = Ref<T> | ComputedRef<T>
 
@@ -25,6 +35,12 @@ export function useSkinPreviewRenderer({
 	spotlightPosition,
 	spotlightScale,
 	onBeforeRender,
+	isInteractive,
+	hasActiveAnimation,
+	isPassiveIdleOnly,
+	onPause,
+	onResume,
+	invalidate,
 }: {
 	canvasElement: MaybeReadonlyRef<HTMLCanvasElement | null>
 	scene: MaybeReadonlyRef<THREE.Object3D | null>
@@ -40,6 +56,12 @@ export function useSkinPreviewRenderer({
 	spotlightPosition: MaybeReadonlyRef<SkinPreviewTuple>
 	spotlightScale: MaybeReadonlyRef<SkinPreviewTuple>
 	onBeforeRender: () => void
+	isInteractive?: MaybeReadonlyRef<boolean>
+	hasActiveAnimation?: () => boolean
+	isPassiveIdleOnly?: () => boolean
+	onPause?: () => void
+	onResume?: () => void
+	invalidate?: MaybeReadonlyRef<unknown>
 }) {
 	const root = new THREE.Scene()
 	const camera = new THREE.PerspectiveCamera()
@@ -59,10 +81,36 @@ export function useSkinPreviewRenderer({
 
 	let renderer: THREE.WebGLRenderer | null = null
 	let resizeObserver: ResizeObserver | undefined
+	let intersectionObserver: IntersectionObserver | undefined
 	let mountedModel: THREE.Object3D | null = null
 	let canvasSize = { width: 0, height: 0 }
+	let ownerDocument: Document | null = typeof document === 'undefined' ? null : document
 	let frameWindow: Window | null = null
 	let frameHandle: number | null = null
+	let reducedMotionQuery: MediaQueryList | null =
+		typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+			? window.matchMedia('(prefers-reduced-motion: reduce)')
+			: null
+
+	let isActivated = true
+	let isDocumentVisible = ownerDocument ? ownerDocument.visibilityState !== 'hidden' : true
+	let isCanvasVisible = true
+	let wasPaused = false
+	let dirty = true
+	let lastRenderedAt = -Infinity
+	let lastCameraFov: number | undefined
+	let lastCameraAspect: number | undefined
+
+	function isPausedState() {
+		return !isActivated || !isDocumentVisible || !isCanvasVisible
+	}
+
+	function cancelScheduledFrame() {
+		if (frameHandle !== null) {
+			frameWindow?.cancelAnimationFrame(frameHandle)
+			frameHandle = null
+		}
+	}
 
 	function syncDrawingBuffer(activeRenderer: THREE.WebGLRenderer, canvas: HTMLCanvasElement) {
 		const pixelRatio = THREE.MathUtils.clamp(
@@ -100,33 +148,140 @@ export function useSkinPreviewRenderer({
 		camera.fov = fov
 		camera.position.set(...position)
 		camera.lookAt(...target)
-		camera.updateProjectionMatrix()
+
+		if (fov !== lastCameraFov || camera.aspect !== lastCameraAspect) {
+			camera.updateProjectionMatrix()
+			lastCameraFov = fov
+			lastCameraAspect = camera.aspect
+		}
 	}
 
 	function renderFrame() {
 		const canvas = canvasElement.value
-		if (!renderer || !canvas || canvasSize.width === 0 || canvasSize.height === 0) return
+		if (!renderer || !canvas || canvasSize.width === 0 || canvasSize.height === 0) return false
 
 		syncDrawingBuffer(renderer, canvas)
 		syncSceneGraph()
 		renderer.render(root, camera)
+		return true
 	}
 
-	function requestFrame() {
+	function scheduleFrame() {
+		if (frameHandle !== null || isPausedState() || !renderer) return
+
 		const canvas = canvasElement.value
 		if (!canvas) return
 
 		frameWindow = getOwnerWindow(canvas)
-		frameHandle = frameWindow.requestAnimationFrame(() => {
+		frameHandle = frameWindow.requestAnimationFrame((timestamp) => {
+			frameHandle = null
+			if (isPausedState() || !renderer || !canvasElement.value) return
+
+			const activeAnim = hasActiveAnimation ? hasActiveAnimation() : true
+			const passiveIdleOnly =
+				activeAnim && !isInteractive?.value && (isPassiveIdleOnly ? isPassiveIdleOnly() : false)
+			const shouldFreezeForReducedMotion = Boolean(reducedMotionQuery?.matches && passiveIdleOnly)
+
+			if (!dirty && (!activeAnim || shouldFreezeForReducedMotion)) {
+				return
+			}
+
+			if (!dirty && passiveIdleOnly && timestamp - lastRenderedAt < PASSIVE_IDLE_INTERVAL_MS) {
+				scheduleFrame()
+				return
+			}
+
 			onBeforeRender()
-			renderFrame()
-			requestFrame()
+			if (renderFrame()) {
+				dirty = false
+				lastRenderedAt = timestamp
+			}
+
+			if (dirty || isInteractive?.value || (activeAnim && !shouldFreezeForReducedMotion)) {
+				scheduleFrame()
+			}
 		})
 	}
+
+	function requestRender() {
+		dirty = true
+		if (frameHandle === null && !isPausedState() && renderer && canvasElement.value) {
+			scheduleFrame()
+		}
+	}
+
+	function syncPauseState() {
+		const paused = isPausedState()
+
+		if (paused) {
+			cancelScheduledFrame()
+			if (!wasPaused) {
+				wasPaused = true
+				onPause?.()
+			}
+			return
+		}
+
+		if (wasPaused) {
+			wasPaused = false
+			onResume?.()
+			requestRender()
+		}
+	}
+
+	function handleVisibilityChange() {
+		if (!ownerDocument) return
+		isDocumentVisible = ownerDocument.visibilityState !== 'hidden'
+		syncPauseState()
+	}
+
+	function handleReducedMotionChange() {
+		requestRender()
+	}
+
+	watch(
+		[
+			scene,
+			cameraConfig,
+			modelGroupRotation,
+			modelGroupPosition,
+			modelGroupScale,
+			modelOffset,
+			spotlightPosition,
+			spotlightScale,
+			() => isInteractive?.value,
+			() => invalidate?.value,
+		],
+		() => {
+			requestRender()
+		},
+		{ deep: false },
+	)
+
+	onActivated(() => {
+		isActivated = true
+		syncPauseState()
+	})
+
+	onDeactivated(() => {
+		isActivated = false
+		syncPauseState()
+	})
 
 	onMounted(() => {
 		const canvas = canvasElement.value
 		if (!canvas) return
+
+		const win = getOwnerWindow(canvas)
+		ownerDocument = canvas.ownerDocument
+		isDocumentVisible = ownerDocument.visibilityState !== 'hidden'
+		ownerDocument.addEventListener('visibilitychange', handleVisibilityChange)
+
+		reducedMotionQuery =
+			typeof win.matchMedia === 'function'
+				? win.matchMedia('(prefers-reduced-motion: reduce)')
+				: null
+		reducedMotionQuery?.addEventListener?.('change', handleReducedMotionChange)
 
 		renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true })
 		renderer.outputColorSpace = THREE.SRGBColorSpace
@@ -134,17 +289,37 @@ export function useSkinPreviewRenderer({
 		renderer.toneMappingExposure = 10
 
 		resizeObserver = new ResizeObserver(([entry]) => {
+			if (!entry) return
 			canvasSize = { width: entry.contentRect.width, height: entry.contentRect.height }
-			renderFrame()
+			if (!isPausedState()) {
+				renderFrame()
+				requestRender()
+			} else {
+				dirty = true
+			}
 		})
 		resizeObserver.observe(canvas)
 
-		requestFrame()
+		if ('IntersectionObserver' in win) {
+			intersectionObserver = new win.IntersectionObserver((entries) => {
+				const entry = entries[entries.length - 1]
+				if (!entry) return
+				isCanvasVisible = entry.isIntersecting || entry.intersectionRatio > 0
+				syncPauseState()
+			})
+			intersectionObserver.observe(canvas)
+		}
+
+		syncPauseState()
+		requestRender()
 	})
 
 	onUnmounted(() => {
-		if (frameHandle !== null) frameWindow?.cancelAnimationFrame(frameHandle)
+		cancelScheduledFrame()
 		resizeObserver?.disconnect()
+		intersectionObserver?.disconnect()
+		ownerDocument?.removeEventListener('visibilitychange', handleVisibilityChange)
+		reducedMotionQuery?.removeEventListener?.('change', handleReducedMotionChange)
 
 		if (mountedModel) modelOffsetGroup.remove(mountedModel)
 		mountedModel = null
